@@ -192,6 +192,7 @@ label.phbtn{flex-direction:row;align-items:center;justify-content:center;color:v
 .vbody figcaption{font-size:.85rem;opacity:.85}.vbody a{color:#ffd66b}
 .drivebar{border-color:var(--accent);background:var(--accent-soft)}
 .bkline{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;font-size:.85rem;color:var(--muted);padding:4px 2px}
+.dutybar .dic{font-size:1.4rem}.dutybar.on{border-color:var(--ink)}.dutybar .chev{color:var(--muted);font-size:1.4rem}
 .docbar{border-color:var(--warn);background:var(--warn-soft)}.docbar.bad{border-color:var(--bad);background:var(--bad-soft)}.docbar .t{color:var(--ink)}
 .docrow{display:grid;grid-template-columns:minmax(0,1fr) 150px;gap:8px;align-items:center}
 .docrow[data-c="1"]{grid-template-columns:minmax(0,1fr) auto;padding-top:6px;border-top:1px dashed var(--line)}.docrow[data-c="1"] .dname{grid-column:1/-1}
@@ -484,6 +485,8 @@ function render(){
      : v==='faults'?faultsView()
      : v==='retired'?retiredView()
      : v==='docs'?docsView()
+     : v==='duty'?dutyView()
+     : isA()&&v==='dutyForm'?dutyForm()
      : isA()&&v==='transferForm'?transferForm()
      : isA()&&v==='battForm'?battForm()
      : isA()&&v==='battOff'?battOffForm()
@@ -498,25 +501,69 @@ function readNum(sel){const v=String($(sel).value).replace(/\s/g,'').replace(','
 function opView(){
   if(op.done){
     const d=op.done;
+    if(d.duty)return `<section class="card"><div class="okbox">✓ Дежурството е приключено</div>
+      <div>🏠 <b>${esc(d.site||'')}</b></div><div class="mono">${fmtT(d.from)}–${fmtT(d.to)} · ${nf(Math.round((d.to-d.from)/36e5*10)/10)} ч</div>
+      <div class="muted">Довиждане!</div>
+      <button class="btn pri" onclick="logout()">Изход</button></section>`;
     return `<section class="card"><div class="okbox">✓ Смяната е записана</div>
       <div><span class="num">${esc(d.num)}</span> ${esc(d.type)}</div>
       ${d.from!=null&&d.to!=null?`<div class="mono">${nf(d.from)} → ${nf(d.to)} ${d.unit} · +${nf(Math.round((d.to-d.from)*10)/10)}</div>`:''}
       <div class="muted">Довиждане!</div>
-      <button class="btn pri" onclick="logout()">Изход</button></section>`;
+      <button class="btn pri" onclick="logout()">Изход</button>
+      ${me.role==='машинист'?`<button class="btn" onclick="op={q:'',repair:false,done:null,duty:true};render()">🏠 Оставам дежурен</button>`:''}</section>`;
   }
   const sh=myOpen();
   const t0=new Date();t0.setHours(0,0,0,0);
+  if(sh&&sh.kind==='дежурен'&&sh.startAt>=t0.getTime())return dutyHere(sh);
   if(sh&&sh.startAt>=t0.getTime()&&M(sh.machineId))return endView(sh);
   return startView(sh);
+}
+/* ---------- ДЕЖУРЕН (без машина) ----------
+ * Машинистът натиска „Дежурен“ и избира обект. Ако по-късно го пратят на машина — пише номера както винаги
+ * и дежурството се приключва само. Вечер натиска едно „Приключвам смяната“. */
+function dutyPick(){
+  const sites=db.sites.map(s=>s.name);
+  return `<section class="card"><h2>🏠 Дежурен (без машина)</h2>
+    ${sites.length?`<label for="dsite">Къде си<select id="dsite"><option value="">— избери обект —</option>${sites.map(x=>`<option>${esc(x)}</option>`).join('')}</select></label>`:''}
+    <div id="derr" class="err"></div>
+    <button class="btn pri" onclick="startDuty()">Започвам дежурство</button>
+    <button class="btn" onclick="op.duty=false;render()">Отказ</button></section>`;
+}
+function startDuty(){
+  const site=$('#dsite')?$('#dsite').value:'';
+  if(!site&&db.sites.length){$('#derr').textContent='Избери обекта.';return}
+  act('duty',{site},{err:'#derr',ok:'Записано. Приятна работа!',then:()=>{op={q:'',repair:false,done:null};render()}});
+}
+function dutyHere(sh){
+  return `<section class="shift"><span class="lbl">Ти си дежурен</span>
+      <div class="mnum" style="font-size:1.6rem">🏠 ${esc(sh.site||'')}</div><div class="small" style="opacity:.8">От ${fmtT(sh.startAt)}</div></section>
+    <section class="card"><h2>Приключвам</h2>
+      <div id="eerr" class="err"></div>
+      <button class="btn pri" onclick="endDuty()">Приключвам смяната</button></section>
+    ${op.duty?dutyPick():`<section class="card"><h2>Пращат ме на машина</h2>
+      <div class="small muted">Дежурството ще се приключи само, щом започнеш на машината.</div>
+      ${numBox()}</section>
+    <button class="btn" onclick="op.duty=true;render()">🏠 Дежурен на друг обект</button>`}`;
+}
+function endDuty(){
+  const sh=myOpen();if(!sh)return;
+  const done={duty:true,site:sh.site,from:sh.startAt,to:Date.now()};
+  act('end',{},{err:'#eerr',then:()=>{op.done=done;render()}});
+}
+function numBox(drv){
+  return `<label for="onum">${drv?'Номер на автомобила':'Номер на машината или автомобила'}
+      <input id="onum" class="numin" inputmode="numeric" pattern="[0-9]*" maxlength="5" autocomplete="off" placeholder="0000" value="${esc(op.q)}" oninput="this.value=this.value.replace(/\\D/g,'');op.q=this.value;op.repair=false;drawOp()"></label>
+    <div id="opm" style="display:flex;flex-direction:column;gap:12px">${opMatch()}</div>`;
 }
 function startView(old){
   const om=old&&M(old.machineId);
   const drv=me.role!=='машинист';
-  return `${om?`<div class="demo">Вчера не приключи ${isVeh(om)?'курса с':'смяната на'} <b>${esc(om.num)}</b>. Няма проблем — ще се приключи сам${isVeh(om)?'':'а'}, щом въведеш показанията днес.</div>`:''}
+  if(!drv&&op.duty)return dutyPick();
+  return `${om?`<div class="demo">Вчера не приключи ${isVeh(om)?'курса с':'смяната на'} <b>${esc(om.num)}</b>. Няма проблем — ще се приключи сам${isVeh(om)?'':'а'}, щом въведеш показанията днес.</div>`
+      :old&&old.kind==='дежурен'?`<div class="demo">Вчера не приключи дежурството. Няма проблем — ще се запише като неприключено.</div>`:''}
     <section class="card"><h2>${drv?'Курс с автомобил':'Започвам работа'}</h2>
-    <label for="onum">${drv?'Номер на автомобила':'Номер на машината или автомобила'}
-      <input id="onum" class="numin" inputmode="numeric" pattern="[0-9]*" maxlength="5" autocomplete="off" placeholder="0000" value="${esc(op.q)}" oninput="this.value=this.value.replace(/\\D/g,'');op.q=this.value;op.repair=false;drawOp()"></label>
-    <div id="opm" style="display:flex;flex-direction:column;gap:12px">${opMatch()}</div></section>`;
+    ${numBox(drv)}</section>
+    ${drv?'':`<button class="btn" onclick="op.duty=true;op.q='';render()">🏠 Дежурен (без машина)</button>`}`;
 }
 function driveView(){
   const sh=myOpen();
@@ -655,7 +702,7 @@ function homeView(){
       <div class="sumline">${Object.entries(per).map(([k,n])=>`<span class="chip c-n">${esc(k)}: ${n}</span>`).join('')}</div>
       <div class="list">${ms.map(mRow).join('')}</div>`;
   }
-  return `${docsBanner()}${driveBanner()}${catBar()}${faultTiles()}<section class="card"><h2>Търси по номер</h2>
+  return `${docsBanner()}${driveBanner()}${catBar()}${faultTiles()}${dutyBar()}<section class="card"><h2>Търси по номер</h2>
     <label for="mq">Вътрешен номер
       <input id="mq" class="numin" inputmode="numeric" pattern="[0-9]*" maxlength="5" placeholder="0000" autocomplete="off" oninput="this.value=this.value.replace(/\\D/g,'');$('#mres').innerHTML=mSearch(this.value)" onkeydown="if(event.key==='Enter'){const m=byNum(this.value);if(m)go('machine',{id:m.id})}"></label>
     <div id="mres" class="list"></div></section>
@@ -722,6 +769,26 @@ function faultTiles(){
     <button class="tile ${f.withD.length?'t-warn':''}" onclick="go('faults',{tab:'dmg'})"><span class="tn">${f.withD.length}</span><span class="tl">С повреди</span></button>
     <button class="tile ${f.stopped.length?'t-bad':''}" onclick="go('faults',{tab:'stop'})"><span class="tn">${f.stopped.length}</span><span class="tl">Спрени</span></button>
     <button class="tile ${f.idle.length?'t-idle':''}" onclick="go('faults',{tab:'idle'})"><span class="tn">${f.idle.length}</span><span class="tl">Без работа</span></button></div>`;
+}
+/* Дежурни сега: машинисти с отворено дежурство от днес (кой не кара машина). */
+const dutyOpen=()=>db.shifts.filter(s=>s.kind==='дежурен'&&s.endAt==null&&s.startAt>=today0())
+  .sort((a,b)=>String(a.site).localeCompare(String(b.site),'bg')||String(a.user).localeCompare(String(b.user),'bg'));
+function dutyBar(){
+  const l=dutyOpen();
+  return `<button class="row dutybar ${l.length?'on':''}" onclick="go('duty')"><span class="dic">🏠</span><div class="main"><div class="t">Дежурни сега · ${l.length}</div>
+    <div class="s">${l.length?esc(l.slice(0,4).map(s=>s.user).join(', '))+(l.length>4?` и още ${l.length-4}`:''):'Няма дежурни в момента'}</div></div><span class="chev">›</span></button>`;
+}
+function dutyView(){
+  const l=dutyOpen(),by={};l.forEach(s=>{(by[s.site||'—']=by[s.site||'—']||[]).push(s)});
+  const h=s=>nf(Math.round((Date.now()-s.startAt)/36e5*10)/10);
+  return `<button class="back" onclick="go('home')">← Назад</button>
+  <div class="toolbar"><h2>Дежурни сега · ${l.length}</h2>${l.length?`<button class="btn sm" onclick="dutyCsv()">⬇ Свали за Excel</button>`:''}</div>
+  <div class="small muted">Машинисти, които днес са дежурни и не карат машина. Ако някой започне на машина, излиза от списъка сам.</div>
+  ${l.length?Object.keys(by).map(k=>`<section class="card"><h3>📍 ${esc(k)} · ${by[k].length}</h3><div>${by[k].map(s=>`<div class="sh"><span class="w" style="font-weight:600;color:var(--ink)">${esc(s.user)}</span><span class="v">от ${fmtT(s.startAt)} · ${h(s)} ч</span></div>`).join('')}</div></section>`).join('')
+    :'<div class="okbox">В момента няма дежурни.</div>'}`;
+}
+function dutyCsv(){
+  downloadCsv([['Машинист','Обект','Дежурен от','Часове досега'],...dutyOpen().map(s=>[s.user,s.site,fmt(s.startAt),String(Math.round((Date.now()-s.startAt)/36e5*10)/10).replace('.',',')])],`dezhurni-${iso()}.csv`);
 }
 function daysAgo(t){const n=Math.floor((today0()-new Date(t).setHours(0,0,0,0))/864e5);return n<=0?'днес':n===1?'от вчера':`от ${n} дни`}
 function today0(){const d=new Date();d.setHours(0,0,0,0);return d.getTime()}
@@ -1103,15 +1170,16 @@ function loadReport(uid){
   });
 }
 function sumUp(list){
-  const t={'мч':0,'км':0},per={},days=new Set();let rd=0;
+  const t={'мч':0,'км':0},per={},days=new Set(),dd=new Set();let rd=0;
   list.forEach(s=>{
     days.add(fmtD(s.startAt));
+    if(s.kind==='дежурен'){dd.add(fmtD(s.startAt));return}
     if(s.kind==='ремонт'){rd++;return}
     const d=diffOf(s);if(d==null)return;
     const u=s.unit||'мч';t[u]=Math.round(((t[u]||0)+d)*10)/10;
     const p=per[s.num]||(per[s.num]={num:s.num,type:s.type,model:s.model,unit:u,sum:0,n:0});p.sum=Math.round((p.sum+d)*10)/10;p.n++;
   });
-  return {t,per:Object.values(per).sort((a,b)=>a.num.localeCompare(b.num)),days:days.size,n:list.length,rd};
+  return {t,per:Object.values(per).sort((a,b)=>a.num.localeCompare(b.num)),days:days.size,n:list.length,rd,dd:dd.size};
 }
 function totLine(t){return [t['мч']?`<b class="mono">${nf(t['мч'])} мч</b>`:'',t['км']?`<b class="mono">${nf(t['км'])} км</b>`:''].filter(Boolean).join(' · ')||'—'}
 function reportBody(){
@@ -1124,30 +1192,62 @@ function reportBody(){
     const ppl=Object.values(by).sort((a,b)=>String(a.name).localeCompare(String(b.name),'bg'));
     return `<section class="card">${head}<div class="small muted">${ppl.length} души · ${list.length} смени. Натисни човек за подробна справка.</div>
       <div class="list">${ppl.map(p=>{const x=sumUp(p.l);return `<button class="row" onclick="loadReport('${esc(p.id)}')"><div class="main"><div class="t">${esc(p.name)}</div>
-        <div class="s">${x.days} дни · ${x.n} смени${x.rd?` · ${x.rd} ремонт`:''}</div></div><div class="stack">${totLine(x.t)}</div></button>`}).join('')}</div></section>`;
+        <div class="s">${x.days} ${x.days===1?'ден':'дни'} · ${x.n} ${x.n===1?'смяна':'смени'}${x.rd?` · ${x.rd} ремонт`:''}${x.dd?` · ${x.dd} ${x.dd===1?'ден':'дни'} дежурен`:''}</div></div><div class="stack">${totLine(x.t)}</div></button>`}).join('')}</div></section>`;
   }
   const x=sumUp(list);
   const byDay=[];list.forEach(s=>{const k=fmtD(s.startAt),l=byDay[byDay.length-1];if(l&&l.k===k)l.l.push(s);else byDay.push({k,t:s.startAt,l:[s]})});
   return `<section class="card">${head}
     <dl class="kv"><dt>Дни на работа</dt><dd><b>${x.days}</b> (${x.n} смени${x.rd?`, от тях ${x.rd} помощ при ремонт`:''})</dd>
+      ${x.dd?`<dt>Дежурен</dt><dd><b>${x.dd}</b> ${x.dd===1?'ден':'дни'}</dd>`:''}
       <dt>Общо</dt><dd>${totLine(x.t)}</dd></dl>
     ${x.per.length?`<h3>По машини</h3><div>${x.per.map(p=>`<div class="sh"><span class="num">${esc(p.num)}</span><span class="w">${esc(p.type)} ${esc(p.model)}</span><span class="mono">${nf(p.sum)} ${p.unit}</span><span class="x">${p.n} смени</span></div>`).join('')}</div>`:''}</section>
   <section class="card"><h3>По дни</h3>
     ${byDay.map(g=>`<div class="rday"><div class="rdh">${WD[new Date(g.t).getDay()]} ${g.k}</div>
-      ${g.l.map(s=>{const df=diffOf(s),h=hoursOf(s);return `<div class="ev ${s.kind==='ремонт'?'warn':s.endAt==null?'bad':'ok'}">
+      ${g.l.map(s=>{if(s.kind==='дежурен')return dutyRow(s);const df=diffOf(s),h=hoursOf(s);return `<div class="ev ${s.kind==='ремонт'?'warn':s.endAt==null?'bad':'ok'}">
         <div class="h"><span class="num">${esc(s.num)}</span><span style="color:var(--ink);font-weight:600">${esc(s.type)} ${esc(s.model)}</span>${s.kind==='ремонт'?'<span class="chip c-warn">ремонт</span>':''}</div>
         <div class="small">${fmtT(s.startAt)}–${s.endAt?fmtT(s.endAt):'…'}${h!=null?` (${nf(h)} ч)`:''}${s.site?` · 📍 ${esc(s.site)}`:''}${s.route?` · 🧭 ${esc(s.route)}`:''}</div>
         <div class="mono small">${s.startVal!=null?nf(s.startVal):'—'} → ${s.endVal!=null?`${nf(s.endVal)} ${esc(s.unit)}`:s.endAt==null?'още работи':'?'}${df!=null?` · <b>+${nf(df)}</b>`:''}</div>
         ${s.auto?'<div class="small muted">приключена автоматично</div>':''}</div>`}).join('')}</div>`).join('')}</section>`;
+}
+function dutyRow(s){
+  const lost=s.auto&&s.endAt!=null,h=lost?null:hoursOf(s);
+  return `<div class="ev ${s.endAt==null?'bad':lost?'warn':'ok'}"><div class="h"><span class="chip c-n">🏠 Дежурен</span>${s.site?`<span style="color:var(--ink);font-weight:600">📍 ${esc(s.site)}</span>`:''}</div>
+    <div class="small">${fmtT(s.startAt)}–${s.endAt&&!lost?fmtT(s.endAt):'…'}${h!=null?` (${nf(h)} ч)`:''}${s.endAt==null?' · още е дежурен':''}</div>
+    ${lost?'<div class="small" style="color:var(--warn)">не е приключено — без часове</div>':''}
+    ${isA()?`<button class="btn sm" style="align-self:flex-start" onclick="go('dutyForm',{sid:'${s.id}'})">Поправи</button>`:''}</div>`;
+}
+/* АДМИН: поправка на дежурство — обект и часове (денят остава същият) */
+function dutyForm(){
+  const s=rep.data&&rep.data.shifts.find(x=>x.id===view.sid);
+  const back=`<button class="back" onclick="go('report')">← Назад</button>`;
+  if(!s)return back+`<div class="empty">Дежурството не е намерено. Върни се в справката и опитай пак.</div>`;
+  const lost=s.auto&&s.endAt!=null;
+  return `${back}<section class="card"><h2>Поправи дежурство</h2>
+    <div class="small muted">${WD[new Date(s.startAt).getDay()]} ${fmtD(s.startAt)} · <b style="color:var(--ink)">${esc(s.user||'')}</b>${lost?' · не е приключено':''}</div>
+    <label for="dfsite">Обект<select id="dfsite">${siteOptions(s.site)}</select></label>
+    <div class="pair"><label for="dfst">Начало<input id="dfst" type="time" value="${fmtT(s.startAt)}"></label>
+      <label for="dfen">Край<input id="dfen" type="time" value="${s.endAt!=null&&!lost?fmtT(s.endAt):''}"></label></div>
+    ${s.endAt==null?'<div class="small muted">Още е дежурен — остави „Край“ празно, за да продължи.</div>':lost?'<div class="small muted">Напиши до колко часа е бил, за да се броят часовете.</div>':''}
+    <div id="dferr" class="err"></div>
+    <div class="btns"><button class="btn pri" onclick="saveDutyFix()">Запази</button>
+      ${confirmKey==='deld'?`<button class="btn danger" onclick="act('delShift',{sid:'${s.id}'},{err:'#dferr',ok:'Дежурството е изтрито.',then:dutyBack})">Да, изтрий</button>`:`<button class="btn" onclick="confirmKey='deld';render()">Изтрий</button>`}</div></section>`;
+}
+function dutyBack(){go('report');loadReport(rep.uid)}
+function saveDutyFix(){
+  const st=$('#dfst').value,en=$('#dfen').value,e=$('#dferr');
+  if(!st){e.textContent='Напиши началния час.';return}
+  if(en&&en<=st){e.textContent='Краят трябва да е след началото.';return}
+  act('editDuty',{sid:view.sid,site:$('#dfsite').value,start:st,end:en},{err:'#dferr',ok:'Дежурството е поправено.',then:dutyBack});
 }
 /* Справка по машина: колко дни е работила всяка машина и колко мч/км е изкарала. */
 function machineRows(){
   const d=rep.data,[y,mo]=d.month.split('-').map(Number),now=new Date();
   const dim=new Date(y,mo,0).getDate();
   const span=(now.getFullYear()===y&&now.getMonth()+1===mo)?now.getDate():new Date(y,mo-1,1)>now?0:dim;
-  const by={};d.shifts.forEach(s=>{(by[s.num]=by[s.num]||[]).push(s)});
+  const sl=d.shifts.filter(s=>s.kind!=='дежурен'&&s.num);
+  const by={};sl.forEach(s=>{(by[s.num]=by[s.num]||[]).push(s)});
   const known=new Set(db.machines.map(m=>m.num)),gone={};
-  d.shifts.forEach(s=>{if(s.cat!=='автомобил'&&!known.has(s.num)&&!gone[s.num])gone[s.num]={id:'',num:s.num,type:s.type||'?',model:s.model||'',unit:s.unit||'мч',location:'изведена от парка'}});
+  sl.forEach(s=>{if(s.cat!=='автомобил'&&!known.has(s.num)&&!gone[s.num])gone[s.num]={id:'',num:s.num,type:s.type||'?',model:s.model||'',unit:s.unit||'мч',location:'изведена от парка'}});
   const rows=[...db.machines.filter(m=>!isVeh(m)),...Object.values(gone)].map(m=>{
     const l=by[m.num]||[],work=l.filter(s=>s.kind!=='ремонт');
     let sum=0;work.forEach(s=>{const x=diffOf(s);if(x!=null)sum+=x});
@@ -1657,8 +1757,8 @@ function reportCsv(){
   const q=v=>{const s=String(v??'');if(/^="\d+"$/.test(s))return s;return /[;"\r\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s};
   const n=v=>v==null?'':String(v).replace('.',',');
   const rows=[['Дата','Ден','Машинист','Номер','Вид','Марка и модел','Обект','Начало','Край','Часове','Начално','Крайно','Разлика','Мярка','Бележка']];
-  d.shifts.filter(s=>s.kind!=='незаписан').forEach(s=>rows.push([fmtD(s.startAt),WD[new Date(s.startAt).getDay()],s.user,`="${s.num}"`,s.type,s.model,s.site,fmtT(s.startAt),s.endAt?fmtT(s.endAt):'',
-    n(hoursOf(s)),n(s.startVal),n(s.endVal),n(diffOf(s)),s.unit,[s.kind==='ремонт'?'помощ при ремонт':'',s.auto?'приключена автоматично':'',s.endAt==null?'още работи':''].filter(Boolean).join(', ')]));
+  d.shifts.filter(s=>s.kind!=='незаписан').forEach(s=>{const du=s.kind==='дежурен',lost=du&&s.auto&&s.endAt!=null;rows.push([fmtD(s.startAt),WD[new Date(s.startAt).getDay()],s.user,du?'':`="${s.num}"`,du?'Дежурен':s.type,du?'':s.model,s.site,fmtT(s.startAt),s.endAt&&!lost?fmtT(s.endAt):'',
+    n(lost?null:hoursOf(s)),n(s.startVal),n(s.endVal),n(diffOf(s)),du?'':s.unit,[s.kind==='ремонт'?'помощ при ремонт':'',lost?'не е приключено — без часове':s.auto?'приключена автоматично':'',s.endAt==null?(du?'още е дежурен':'още работи'):''].filter(Boolean).join(', ')])});
   const who=d.uid==='*'?'vsichki':String((db.users.find(u=>u.id===d.uid)||{}).name||'mashinist').replace(/[\\/:*?"<>|\s]+/g,'_');
   downloadCsv(rows,`spravka-${d.month}-${who}.csv`);
 }
