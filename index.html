@@ -877,13 +877,13 @@ function machineView(id){
     ${A?`<div class="btns">${stBtn}<button class="btn sm" onclick="go('machineForm',{id:'${id}'})">Промени данните</button></div>`:''}</section>
 
   <section class="card"><div class="toolbar"><h3>Повреди · ${dmg.length}</h3>${A?`<button class="btn sm" onclick="go('damageForm',{mid:'${id}'})">+ Повреда</button>`:''}</div>
-    ${dmg.length?dmg.map(d=>`<div class="ev ${d.status==='поправена'?'ok':d.status==='в ремонт'?'warn':'bad'}"><div class="h"><span class="chip ${DCLS[d.status]||'c-n'}">${esc(d.status)}</span><span>${fmtD(d.at)}</span>${d.closedAt?`<span>поправена ${fmtD(d.closedAt)}</span>`:''}${ownedAt(id,d.at)?'':'<span class="chip c-warn">извън нашия период</span>'}</div>
+    ${dmg.length?fold('dmg',dmg,d=>`<div class="ev ${d.status==='поправена'?'ok':d.status==='в ремонт'?'warn':'bad'}"><div class="h"><span class="chip ${DCLS[d.status]||'c-n'}">${esc(d.status)}</span><span>${fmtD(d.at)}</span>${d.closedAt?`<span>поправена ${fmtD(d.closedAt)}</span>`:''}${ownedAt(id,d.at)?'':'<span class="chip c-warn">извън нашия период</span>'}</div>
       <div>${esc(d.text)}</div>${d.service?`<div class="small muted">Сервиз: <b style="color:var(--ink)">${esc(d.service)}</b></div>`:''}
-      ${A?`<button class="btn sm" style="align-self:flex-start" onclick="go('damageForm',{mid:'${id}',did:'${d.id}'})">Промени</button>`:''}</div>`).join(''):'<div class="empty">Няма записани повреди.</div>'}</section>
+      ${A?`<button class="btn sm" style="align-self:flex-start" onclick="go('damageForm',{mid:'${id}',did:'${d.id}'})">Промени</button>`:''}</div>`,d=>d.status!=='поправена'):'<div class="empty">Няма записани повреди.</div>'}</section>
 
   <section class="card"><div class="toolbar"><h3>Ремонти и обслужване · ${reps.length}</h3>${A?`<button class="btn sm" onclick="go('repairForm',{mid:'${id}'})">+ Запис</button>`:''}</div>
-    ${reps.length?reps.map(r=>`<div class="ev ok"><div class="h">${r.kind==='обслужване'?'<span class="chip c-ok">обслужване</span>':'<span class="chip c-n">ремонт</span>'}<b style="color:var(--ink)">${esc(r.service)}</b><span>${fmtD(r.at)}</span>${r.val!=null?`<span class="mono">при ${nf(r.val)} ${m.unit}</span>`:''}${ownedAt(id,r.at)?'':'<span class="chip c-warn">извън нашия период</span>'}</div><div>${esc(r.text)}</div>
-      ${A?`<button class="btn sm" style="align-self:flex-start" onclick="go('repairForm',{mid:'${id}',rid:'${r.id}'})">Промени</button>`:''}</div>`).join(''):'<div class="empty">Няма записани ремонти.</div>'}</section>
+    ${reps.length?fold('rep',reps,r=>`<div class="ev ok"><div class="h">${r.kind==='обслужване'?'<span class="chip c-ok">обслужване</span>':'<span class="chip c-n">ремонт</span>'}<b style="color:var(--ink)">${esc(r.service)}</b><span>${fmtD(r.at)}</span>${r.val!=null?`<span class="mono">при ${nf(r.val)} ${m.unit}</span>`:''}${ownedAt(id,r.at)?'':'<span class="chip c-warn">извън нашия период</span>'}</div><div>${esc(r.text)}</div>
+      ${A?`<button class="btn sm" style="align-self:flex-start" onclick="go('repairForm',{mid:'${id}',rid:'${r.id}'})">Промени</button>`:''}</div>`):'<div class="empty">Няма записани ремонти.</div>'}</section>
 
   ${docsSection(m)}
   ${battSection(m,A)}
@@ -895,6 +895,15 @@ function machineView(id){
   <section class="card"><h3>${isVeh(m)?'Пътна книжка':'Кой я е карал'}</h3>
     ${!full?'<div class="empty">Зареждане…</div>':shs.length?`<div>${shs.map(s=>shiftRow(s,m)).join('')}</div>`:'<div class="empty">Няма записани смени.</div>'}
     ${full&&full.length>lim?`<button class="btn sm" onclick="view.shN=${lim+SH_PAGE};render()">Покажи още (${full.length-lim} по-стари)</button>`:''}</section>`;
+}
+/* Дълги списъци в досието: показват се последните FOLD_N (+ винаги важните), останалите — с бутон. */
+const FOLD_N=3;
+function fold(key,list,row,keep){
+  const always=keep?list.filter(keep):[],rest=keep?list.filter(x=>!keep(x)):list;
+  const open=view.fo&&view.fo[key],shown=open?rest:rest.slice(0,FOLD_N),hid=rest.length-shown.length;
+  return always.concat(shown).map(row).join('')
+    +(hid?`<button class="btn sm" onclick="(view.fo=view.fo||{})['${key}']=1;render()">Покажи всички (${hid} по-стари)</button>`
+      :open&&rest.length>FOLD_N?`<button class="btn sm" onclick="view.fo['${key}']=0;render()">Скрий по-старите</button>`:'');
 }
 function placesHtml(id){
   const ev=[...(allShifts[id]||[]).filter(s=>s.site).map(s=>({t:s.startAt,site:s.site})),...(allMoves[id]||[]).map(x=>({t:x.movedAt,site:x.site,move:x.by}))]
@@ -1493,12 +1502,12 @@ function transfersSection(m,A){
   const list=transfersOf(m.id).sort((a,b)=>(b.protAt||0)-(a.protAt||0)||(b.madeAt||0)-(a.madeAt||0));
   const legacy=!list.length&&(m.fromProt||m.fromProtAt)?`<div class="small muted">Протокол за приемане № ${esc(m.fromProt||'—')}${m.fromProtAt?' / '+fmtD(m.fromProtAt):''} (без снимка)</div>`:'';
   return `<section class="card"><div class="toolbar"><h3>Протоколи · ${list.length}</h3>${A?`<button class="btn sm" onclick="go('transferForm',{mid:'${m.id}'})">+ Протокол</button>`:''}</div>
-    ${list.length?list.map(t=>`<div class="ev ${t.dir==='приемане'?'ok':'warn'}">
+    ${list.length?fold('prot',list,t=>`<div class="ev ${t.dir==='приемане'?'ok':'warn'}">
       <div class="h"><b style="color:var(--ink)">${t.dir==='приемане'?'↓ Приета от':'↑ Предадена на'} ${esc(t.firm)}</b></div>
       <div class="small">${t.protAt?fmtD(t.protAt):''} · ${t.protNo?'протокол № '+esc(t.protNo):'протокол без номер'}</div>
       <div class="btns"><button class="btn sm" onclick="showT('${t.id}')">📷 Виж протокола (${String(t.photos||'').split(',').filter(String).length})</button>
         ${A?(confirmKey==='dt'+t.id?`<button class="btn sm danger" onclick="act('delTransfer',{id:'${t.id}'},{ok:'Протоколът е изтрит.'})">Да, изтрий</button>`
-          :`<button class="btn sm" onclick="confirmKey='dt${t.id}';render()">Изтрий</button>`):''}</div></div>`).join('')
+          :`<button class="btn sm" onclick="confirmKey='dt${t.id}';render()">Изтрий</button>`):''}</div></div>`)
       :legacy||'<div class="empty">Няма записани протоколи.</div>'}</section>`;
 }
 function dataUrlToBlobUrl(d){
@@ -1610,7 +1619,7 @@ function battSection(m,A){
   const on=l.filter(b=>b.status==='монтиран'),old=l.filter(b=>b.status!=='монтиран');
   return `<section class="card"><div class="toolbar"><h3>🔋 Акумулатори · ${on.reduce((s,b)=>s+(b.qty||1),0)} бр.</h3>${A?`<button class="btn sm" onclick="go('battForm',{mid:'${m.id}'})">+ Нов акумулатор</button>`:''}</div>
     ${on.length?on.map(b=>battRow(b,m,A)).join(''):'<div class="empty">Няма записан акумулатор на машината.</div>'}
-    ${old.length?`<details class="bhist"><summary>История · ${old.length} ${old.length===1?'стар запис':'стари записа'}</summary><div class="bhl">${old.map(b=>battRow(b,m,A)).join('')}</div></details>`:''}</section>`;
+    ${old.length?`<details class="bhist"><summary>История · ${old.length} ${old.length===1?'стар запис':'стари записа'}</summary><div class="bhl">${fold('bat',old,b=>battRow(b,m,A))}</div></details>`:''}</section>`;
 }
 function showB(bid){
   const b=(db.batteries||[]).find(x=>x.id===bid);if(!b)return;
