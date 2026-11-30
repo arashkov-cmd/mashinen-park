@@ -196,6 +196,8 @@ label.phbtn{flex-direction:row;align-items:center;justify-content:center;color:v
 .docbar{border-color:var(--warn);background:var(--warn-soft)}.docbar.bad{border-color:var(--bad);background:var(--bad-soft)}.docbar .t{color:var(--ink)}
 .docrow{display:grid;grid-template-columns:minmax(0,1fr) 150px;gap:8px;align-items:center}
 .docrow[data-c="1"]{grid-template-columns:minmax(0,1fr) auto;padding-top:6px;border-top:1px dashed var(--line)}.docrow[data-c="1"] .dname{grid-column:1/-1}
+.pinrow{flex-direction:row!important;align-items:center;gap:10px;padding:10px 4px;border-bottom:1px solid var(--line);font-size:1rem;color:var(--ink);font-weight:500}
+.pinrow input{width:22px;height:22px;margin:0;flex-shrink:0;accent-color:var(--accent)}
 .docrow .chk{flex-direction:row;align-items:center;gap:10px;font-size:1rem;color:var(--ink);font-weight:500}
 .docrow .chk input{width:22px;height:22px;margin:0;flex-shrink:0;accent-color:var(--accent)}
 .docrow input[type=date]{padding:10px 8px}.docrow input:disabled{opacity:.4}
@@ -477,6 +479,7 @@ function render(){
      : isA()&&v==='damageForm'?damageForm()
      : isA()&&v==='repairForm'?repairForm()
      : isA()&&v==='people'?peopleView()
+     : isA()&&v==='pins'?pinsView()
      : isA()&&v==='userForm'?userForm()
      : isA()&&v==='sites'?sitesView()
      : isA()&&v==='shiftForm'?shiftForm()
@@ -859,7 +862,7 @@ function machineView(id){
   const reps=db.repairs.filter(r=>r.machineId===id).sort((a,b)=>b.at-a.at);
   const full=allShifts[id];
   if(!full&&!loadingShifts[id])setTimeout(()=>loadShifts(id));
-  const lim=view.shN||SH_PAGE;
+  const lim=view.shN||FOLD_N;
   const shs=full?full.slice(0,lim):[];
   const cur=openShiftOn(id);
   const stBtn=A?(confirmKey==='st'?`<div class="btns"><button class="btn sm ${m.status==='спряна'?'pri':'danger'}" onclick="act('setStatus',{mid:'${id}',status:'${m.status==='спряна'?'работи':'спряна'}'},{ok:'Състоянието е сменено.'})">Да, ${m.status==='спряна'?'работи':'спряна е'}</button><button class="btn sm" onclick="confirmKey=null;render()">Отказ</button></div>`
@@ -894,7 +897,8 @@ function machineView(id){
 
   <section class="card"><h3>${isVeh(m)?'Пътна книжка':'Кой я е карал'}</h3>
     ${!full?'<div class="empty">Зареждане…</div>':shs.length?`<div>${shs.map(s=>shiftRow(s,m)).join('')}</div>`:'<div class="empty">Няма записани смени.</div>'}
-    ${full&&full.length>lim?`<button class="btn sm" onclick="view.shN=${lim+SH_PAGE};render()">Покажи още (${full.length-lim} по-стари)</button>`:''}</section>`;
+    ${full&&full.length>lim?`<button class="btn sm" onclick="view.shN=1e9;render()">Покажи всички (${full.length-lim} по-стари)</button>`
+      :full&&view.shN&&full.length>FOLD_N?`<button class="btn sm" onclick="view.shN=0;render()">Скрий по-старите</button>`:''}</section>`;
 }
 /* Дълги списъци в досието: показват се последните FOLD_N (+ винаги важните), останалите — с бутон. */
 const FOLD_N=3;
@@ -912,9 +916,10 @@ function placesHtml(id){
   const runs=[];
   ev.forEach(e=>{const r=runs[runs.length-1];if(r&&r.site===e.site)r.to=e.t;else runs.push({site:e.site,from:e.t,to:e.t})});
   runs.forEach((r,i)=>{if(runs[i+1])r.until=runs[i+1].from});
-  const lim=view.plN||15,list=runs.slice().reverse();
+  const lim=view.plN||FOLD_N,list=runs.slice().reverse();
   return `<div>${list.slice(0,lim).map((r,i)=>`<div class="sh"><span class="d">${fmtD(r.from)}${i===0?' – сега':fmtD(r.to)!==fmtD(r.from)?' – '+fmtD(r.to):''}</span><span class="w">${esc(r.site)}</span><span></span></div>`).join('')}</div>
-    ${list.length>lim?`<button class="btn sm" onclick="view.plN=${lim+15};render()">Покажи още (${list.length-lim})</button>`:''}`;
+    ${list.length>lim?`<button class="btn sm" onclick="view.plN=1e9;render()">Покажи всички (${list.length-lim} по-стари)</button>`
+      :view.plN&&list.length>FOLD_N?`<button class="btn sm" onclick="view.plN=0;render()">Скрий по-старите</button>`:''}`;
 }
 function shiftRow(s,m){
   const diff=s.startVal!=null&&s.endVal!=null?` · +${nf(Math.round((s.endVal-s.startVal)*10)/10)}`:'';
@@ -1091,6 +1096,54 @@ function saveRepair(){
     {err:'#rerr',ok:'Записано.',then:()=>go('machine',{id:mid})});
 }
 
+/* ---------- АДМИН: листчета с ПИН-ове ----------
+ * Избираш хората (по роля и с отметки), натискаш „Печат“ — отваря се страница за A4 с по 10 листчета
+ * (име, ПИН, адрес, кратко упътване) и пунктир за рязане. От прозореца за печат може и „Запази като PDF“. */
+let pinSel=null;
+function pinsView(){
+  const R={'ръководител':1,'машинист':2};
+  const us=db.users.filter(u=>u.role!=='администратор').sort((a,b)=>(R[a.role]-R[b.role])||a.name.localeCompare(b.name,'bg'));
+  if(!pinSel)pinSel=new Set(us.filter(u=>u.role==='машинист').map(u=>u.id));
+  const role=view.role||'',vis=us.filter(u=>!role||u.role===role),n=us.filter(u=>pinSel.has(u.id)).length;
+  return `<button class="back" onclick="go('people')">← Назад</button>
+  <section class="card"><h2>Листчета с ПИН-ове</h2>
+    <div class="small muted">Отметни на кого ще раздаваш. Ще се отвори страница за печат на A4 — по 10 листчета на лист, с пунктир за рязане. Администраторът не се печата.</div>
+    <label for="prole">Покажи<select id="prole" onchange="view.role=this.value;render()">${[['','Всички'],['машинист','Машинисти'],['ръководител','Ръководители']].map(([v,l])=>`<option value="${v}" ${role===v?'selected':''}>${l}</option>`).join('')}</select></label>
+    <div class="btns"><button class="btn sm" onclick="pinAll(1)">Отметни всички</button><button class="btn sm" onclick="pinAll(0)">Махни всички</button></div>
+    <div class="list">${vis.map(u=>`<label class="chk pinrow"><input type="checkbox" ${pinSel.has(u.id)?'checked':''} onchange="pinSel[this.checked?'add':'delete']('${u.id}');render()">
+      <span style="flex:1">${esc(u.name)} <span class="small muted">· ${esc(u.role)}</span></span><span class="num">${esc(u.pin)}</span></label>`).join('')||'<div class="empty">Няма хора.</div>'}</div>
+    <div id="perr" class="err"></div>
+    <button class="btn pri" onclick="printPins()">🖨 Печат / PDF · ${n} ${n===1?'листче':'листчета'}</button></section>`;
+}
+function pinAll(on){
+  const role=view.role||'';
+  db.users.filter(u=>u.role!=='администратор'&&(!role||u.role===role)).forEach(u=>pinSel[on?'add':'delete'](u.id));render();
+}
+function printPins(){
+  const us=db.users.filter(u=>u.role!=='администратор'&&pinSel.has(u.id)).sort((a,b)=>a.name.localeCompare(b.name,'bg'));
+  if(!us.length){$('#perr').textContent='Отметни поне един човек.';return}
+  const url=location.origin+location.pathname.replace(/index\.html$/,'');
+  const card=u=>`<div class="c"><div class="t">МАШИНЕН ПАРК</div><div class="n">${esc(u.name)}</div>
+    <div class="p"><span>ПИН</span><b>${esc(u.pin)}</b></div>
+    <div class="u">${esc(url)}</div>
+    <div class="i">${u.role==='машинист'?'Сутрин: номер на машината → обект → показание → <b>Започвам</b>.<br>Вечер: показание → <b>Приключвам смяната</b>.':'Вход с ПИН-а. Досиета, справки, срокове.'}</div>
+    <div class="s">ПИН-ът е личен — не го казвай на никого.</div></div>`;
+  const html=`<!doctype html><html lang="bg"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ПИН-ове — Машинен парк</title><style>
+    @page{size:A4;margin:8mm}*{box-sizing:border-box}body{margin:0;font-family:Arial,Helvetica,sans-serif;color:#111;background:#fff}
+    .bar{padding:10px;display:flex;gap:10px;align-items:center;font-size:14px}.bar button{font-size:16px;padding:8px 14px}
+    .g{display:grid;grid-template-columns:1fr 1fr;width:194mm;margin:0 auto}
+    .c{height:56mm;border:1px dashed #888;padding:4mm 5mm;display:flex;flex-direction:column;gap:1.2mm;break-inside:avoid;page-break-inside:avoid;overflow:hidden}
+    .t{font-size:8pt;letter-spacing:.12em;font-weight:700;color:#555}.n{font-size:14pt;font-weight:700;line-height:1.15}
+    .p{display:flex;align-items:baseline;gap:3mm}.p span{font-size:9pt;color:#555}.p b{font:700 26pt/1 'Courier New',monospace;letter-spacing:.15em}
+    .u{font:9pt 'Courier New',monospace;word-break:break-all}.i{font-size:8.5pt;line-height:1.3}.s{font-size:7.5pt;color:#555;margin-top:auto}
+    @media print{.bar{display:none}}</style></head><body>
+    <div class="bar"><button onclick="print()">🖨 Печат / Запази като PDF</button><span>${us.length} ${us.length===1?'листче':'листчета'} · режи по пунктира</span></div>
+    <div class="g">${us.map(card).join('')}</div><script>setTimeout(()=>print(),400)<\/script></body></html>`;
+  const w=window.open('','_blank');
+  if(!w){$('#perr').textContent='Телефонът спря новия прозорец. Разреши изскачащи прозорци за сайта и опитай пак.';return}
+  w.document.open();w.document.write(html);w.document.close();
+}
+
 /* ---------- АДМИН: хора ---------- */
 function peopleView(){
   const R={'администратор':0,'ръководител':1,'машинист':2};
@@ -1098,6 +1151,7 @@ function peopleView(){
   const weak=us.find(u=>u.id===me.id&&u.pin==='1111');
   return `${weak?`<div class="alert">Смени си ПИН-а! Сега е 1111 и всеки може да влезе като администратор.</div>`:''}
   <div class="toolbar"><h2>Хора · ${us.length}</h2><button class="btn sm pri" onclick="go('userForm')">+ Добави човек</button></div>
+  <button class="btn" onclick="go('pins')">🖨 Листчета с ПИН-ове за раздаване</button>
   <div class="list">${us.map(u=>`<button class="row" onclick="go('userForm',{id:'${u.id}'})"><div class="main"><div class="t">${esc(u.name)}${u.id===me.id?' (ти)':''}</div><div class="s">${esc(u.role)}</div></div><span class="num">${esc(u.pin)}</span></button>`).join('')}</div>`;
 }
 function suggestPin(){
