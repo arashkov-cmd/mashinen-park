@@ -193,6 +193,9 @@ label.phbtn{flex-direction:row;align-items:center;justify-content:center;color:v
 .drivebar{border-color:var(--accent);background:var(--accent-soft)}
 .bkline{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;font-size:.85rem;color:var(--muted);padding:4px 2px}
 .dutybar .dic{font-size:1.4rem}.dutybar.on{border-color:var(--ink)}.dutybar .chev{color:var(--muted);font-size:1.4rem}
+.daysum{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-size:.92rem;line-height:1.45}
+.packcard{border-color:var(--accent)}
+.idlehint{margin:0 6px 6px;padding:8px 10px;border-radius:10px;background:color-mix(in srgb,var(--warn) 12%,transparent);display:flex;flex-direction:column;gap:8px}
 .docbar{border-color:var(--warn);background:var(--warn-soft)}.docbar.bad{border-color:var(--bad);background:var(--bad-soft)}.docbar .t{color:var(--ink)}
 .docrow{display:grid;grid-template-columns:minmax(0,1fr) 150px;gap:8px;align-items:center}
 .docrow[data-c="1"]{grid-template-columns:minmax(0,1fr) auto;padding-top:6px;border-top:1px dashed var(--line)}.docrow[data-c="1"] .dname{grid-column:1/-1}
@@ -489,6 +492,8 @@ function render(){
      : v==='retired'?retiredView()
      : v==='docs'?docsView()
      : v==='duty'?dutyView()
+     : v==='forgot'?forgotView()
+     : v==='svc'?svcView()
      : isA()&&v==='dutyForm'?dutyForm()
      : isA()&&v==='transferForm'?transferForm()
      : isA()&&v==='battForm'?battForm()
@@ -705,7 +710,7 @@ function homeView(){
       <div class="sumline">${Object.entries(per).map(([k,n])=>`<span class="chip c-n">${esc(k)}: ${n}</span>`).join('')}</div>
       <div class="list">${ms.map(mRow).join('')}</div>`;
   }
-  return `${docsBanner()}${driveBanner()}${catBar()}${faultTiles()}${dutyBar()}<section class="card"><h2>Търси по номер</h2>
+  return `${daySummary()}${packCard()}${archiveCard()}${docsBanner()}${svcBar()}${forgotBar()}${driveBanner()}${catBar()}${faultTiles()}${dutyBar()}<section class="card"><h2>Търси по номер</h2>
     <label for="mq">Вътрешен номер
       <input id="mq" class="numin" inputmode="numeric" pattern="[0-9]*" maxlength="5" placeholder="0000" autocomplete="off" oninput="this.value=this.value.replace(/\\D/g,'');$('#mres').innerHTML=mSearch(this.value)" onkeydown="if(event.key==='Enter'){const m=byNum(this.value);if(m)go('machine',{id:m.id})}"></label>
     <div id="mres" class="list"></div></section>
@@ -713,13 +718,12 @@ function homeView(){
   <section class="card"><label for="mtype">${veh?'Вид автомобил':'Вид машина'}
     <select id="mtype" onchange="view.type=this.value;render()"><option value="">— избери, ако искаш списък —</option>${types.map(x=>`<option value="${esc(x)}" ${x===t?'selected':''}>${esc(x)} (${cm.filter(m=>m.type===x).length})</option>`).join('')}</select></label>
     ${typeBlock}</section>
-  ${(()=>{const due=cm.filter(m=>{const s=svc(m);return s&&s.due}).sort((a,b)=>svc(a).left-svc(b).left);
-    return due.length?`<section class="card"><h3>За обслужване · ${due.length}</h3><div class="list">${due.map(mRow).join('')}</div></section>`:''})()}
   ${isA()?`<button class="btn" onclick="go('machineForm',{cat:'${veh?'автомобил':'машина'}'})">+ Добави ${veh?'автомобил':'машина'}</button>`:''}
   ${db.machines.length?`<button class="btn" onclick="machinesCsv()">⬇ Всички машини за Excel</button>`:''}
   ${(db.transfers||[]).length?`<button class="btn" onclick="transfersCsv()">⬇ Всички протоколи за Excel</button>`:''}
   ${isA()&&db.backup?`<div class="bkline"><span>Резервно копие: <b>${db.backup.at?fmt(db.backup.at):'още няма'}</b>${db.backup.err?`<br><span style="color:var(--bad)">Последният опит не успя: ${esc(db.backup.err)}</span>`:''}</span>
     <button class="btn sm" onclick="act('backupNow',{},{ok:'Копието е направено — в Google Drive → Моят диск.'})">Направи копие сега</button></div>`:''}
+  ${isA()&&db.lastArchive?`<div class="small muted" style="padding:0 4px">🗄 Последен архив: ${esc(db.lastArchive)}</div>`:''}
   ${db.retired&&db.retired.length?`<button class="btn" onclick="go('retired')">Изведени от парка · ${db.retired.length}</button>`:''}
   ${!db.machines.length?`<div class="empty">Още няма машини.${isA()?' Добави първата с бутона горе.':''}</div>`:''}`;
 }
@@ -793,6 +797,97 @@ function dutyView(){
 function dutyCsv(){
   downloadCsv([['Машинист','Обект','Дежурен от','Часове досега'],...dutyOpen().map(s=>[s.user,s.site,fmt(s.startAt),String(Math.round((Date.now()-s.startAt)/36e5*10)/10).replace('.',',')])],`dezhurni-${iso()}.csv`);
 }
+/* ---------- АВТОМАТИЗАЦИИ (виждат се сами при теб и ръководителите) ---------- */
+/* Сутрешна сводка — един ред най-горе. */
+function daySummary(){
+  const t0=today0(),ma=db.machines.filter(m=>!isVeh(m)),ve=db.machines.filter(isVeh);
+  const work=ma.filter(m=>m.lastAt>=t0).length,trips=ve.filter(m=>m.lastAt>=t0).length,st=db.machines.filter(m=>m.status==='спряна').length;
+  const du=dutyOpen().length,d=new Date();
+  const p=[`работят <b>${work}</b> от ${ma.length} машини`,ve.length?`<b>${trips}</b> автомобила с курс`:'',du?`<b>${du}</b> дежурни`:'',st?`<b style="color:var(--bad)">${st}</b> спрени`:''].filter(Boolean).join(' · ');
+  return `<div class="daysum">📋 <b>Днес, ${WD[d.getDay()]} ${fmtD(d)}:</b> ${p}</div>`;
+}
+/* Неприключени смени: машинистът е забравил „Приключвам“ (още отворена или затворена сама на сутринта). */
+const forgotList=()=>db.forgot||[];
+function forgotBar(){
+  const l=forgotList();if(!l.length)return '';
+  const open=l.filter(s=>s.endAt==null).length,ppl=new Set(l.map(s=>s.userId)).size;
+  return `<button class="row docbar" onclick="go('forgot')"><div class="main"><div class="t">⏰ Неприключени смени: <b>${l.length}</b> (${ppl} ${ppl===1?'човек':'души'})</div>
+    <div class="s">${open?`${open} още отворени · `:''}забравили „Приключвам смяната“ — напомни им</div></div><span>→</span></button>`;
+}
+function forgotView(){
+  const l=forgotList();
+  return `<button class="back" onclick="go('home')">← Назад</button>
+  <div class="toolbar"><h2>Неприключени смени · ${l.length}</h2>${l.length?`<button class="btn sm" onclick="forgotCsv()">⬇ Свали за Excel</button>`:''}</div>
+  <div class="small muted">Вчерашни смени, които машинистът не е приключил (затворили са се сами на сутринта — часовете не са верни), и смени, които още са отворени от предишни дни.</div>
+  ${l.length?`<div class="list">${l.map(s=>{const m=s.machineId&&M(s.machineId);return `<button class="row" ${m?`onclick="go('machine',{id:'${m.id}'})"`:'style="cursor:default"'}>
+    <div class="main"><div class="t">${esc(s.user||'')}</div><div class="s">${s.kind==='дежурен'?'🏠 Дежурен'+(s.site?' · '+esc(s.site):''):`<span class="num">${esc(s.num||'')}</span> ${m?esc(m.type):''}`} · от ${WD[new Date(s.startAt).getDay()]} ${fmt(s.startAt)}</div></div>
+    <span class="chip ${s.endAt==null?'c-bad':'c-warn'}">${s.endAt==null?'още отворена':'затворена сама'}</span></button>`}).join('')}</div>`:'<div class="okbox">Всички са приключили смените си.</div>'}`;
+}
+function forgotCsv(){
+  downloadCsv([['Машинист','Машина','Вид','Започната','Състояние'],...forgotList().map(s=>{const m=s.machineId&&M(s.machineId);
+    return [s.user,s.kind==='дежурен'?'':`="${s.num||''}"`,s.kind==='дежурен'?'Дежурен':(m?m.type:''),fmt(s.startAt),s.endAt==null?'още отворена':'затворена автоматично на сутринта']})],`nepriklyucheni-${iso()}.csv`);
+}
+/* Обслужване наближава / просрочено — за всички машини и автомобили. */
+function svcDue(){return db.machines.map(m=>({m,s:svc(m)})).filter(x=>x.s&&!x.s.none&&x.s.due).sort((a,b)=>a.s.left-b.s.left)}
+function svcBar(){
+  const l=svcDue();if(!l.length)return '';
+  const o=l.filter(x=>x.s.over).length,d=l.length-o;
+  return `<button class="row docbar ${o?'bad':''}" onclick="go('svc')"><div class="main"><div class="t">🔧 Обслужване: ${[o?`<b>${o}</b> просрочено`:'',d?`<b>${d}</b> наближава`:''].filter(Boolean).join(' · ')}</div><div class="s">Натисни за списъка</div></div><span>→</span></button>`;
+}
+function svcView(){
+  const l=svcDue();
+  return `<button class="back" onclick="go('home')">← Назад</button>
+  <div class="toolbar"><h2>За обслужване · ${l.length}</h2>${l.length?`<button class="btn sm" onclick="downloadCsv(svcRows(),'obsluzhvane-'+iso()+'.csv')">⬇ Свали за Excel</button>`:''}</div>
+  <div class="small muted">Машини до ${SVC_WARN} мч от обслужването и автомобили близо до своите км. Просрочените са отгоре.</div>
+  ${l.length?`<div class="list">${l.map(({m})=>mRow(m)).join('')}</div>`:'<div class="okbox">Няма машини за обслужване.</div>'}`;
+}
+function svcRows(){
+  return [['Номер','Вид','Марка и модел','Обект','Показание','Последно обслужване при','Следващо при','Остават','Мярка','Състояние'],
+    ...svcDue().map(({m,s})=>[`="${m.num}"`,m.type,m.model||'',m.location||'',cn(m.val),cn(s.last.val),cn(s.next),cn(s.left),s.u,s.over?'просрочено':'наближава'])];
+}
+/* Годишен архив — картата се появява сама при администратора, когато има стари смени. */
+function archiveCard(){
+  if(!isA()||!db.archive)return '';
+  return `<section class="card"><h3>🗄 Годишен архив</h3>
+    <div class="small">Смените отпреди ${db.archive.before} г. могат да се преместят в отделна таблица „Машинен парк – архив“. Приложението остава бързо, а справките за тези месеци пак работят — четат от архива сами.</div>
+    <div class="small muted">Досиетата показват смените от ${db.archive.before} г. насам. Отнема до минута — най-добре вечер.</div>
+    ${confirmKey==='arch'?`<div class="btns"><button class="btn pri" onclick="act('archiveYear',{},{ok:'Архивът е готов.'})">Да, архивирай</button><button class="btn" onclick="confirmKey=null;render()">Отказ</button></div>`
+      :`<button class="btn" onclick="confirmKey='arch';render()">Архивирай смените отпреди ${db.archive.before} г.</button>`}</section>`;
+}
+/* Месечен пакет: всичко за месеца в един Excel с няколко листа. На 1–7 число излиза сам за миналия месец. */
+const prevMonth=()=>{const d=new Date();d.setDate(1);d.setMonth(d.getMonth()-1);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')};
+function lsGet(k){try{return localStorage.getItem(k)}catch(e){return null}}
+function lsSet(k,v){try{localStorage.setItem(k,v)}catch(e){}}
+function packCard(){
+  const pm=prevMonth();
+  if(new Date().getDate()>7||lsGet('mp-pack-'+pm))return '';
+  return `<section class="card packcard"><div><b>📦 ${monthLabel(pm).replace(/^./,c=>c.toUpperCase())} приключи.</b> Свали всички отчети за месеца в един Excel — по хора, всички смени, по машини${hasVeh()?', пътна книжка':''}, обслужване и документи.</div>
+    <div class="btns"><button class="btn pri" onclick="monthPack('${pm}')">Свали отчетите</button><button class="btn" onclick="lsSet('mp-pack-${pm}','skip');render()">Скрий</button></div></section>`;
+}
+let SINK=null;
+function monthPack(month){
+  if(busy)return;setBusy(true);
+  call('report',{uid:'*',month}).then(r=>{
+    setBusy(false);
+    const keep=rep.data,sheets=[];
+    const grab=(name,fn)=>{SINK=[];try{fn()}catch(e){console.error(e)}const g=SINK;SINK=null;if(g.length&&g[0].length>1)sheets.push({name,rows:g[0]})};
+    try{
+      const list=r.shifts.filter(s=>s.kind!=='незаписан'&&s.cat!=='автомобил'),by={};
+      list.forEach(s=>{(by[s.userId]=by[s.userId]||{name:s.user,l:[]}).l.push(s)});
+      sheets.push({name:'По хора',rows:[['Машинист','Дни на работа','Смени','Помощ при ремонт','Дни дежурен','Моточасове','Километри','Приключени автоматично','Подозрителни записи'],
+        ...Object.values(by).sort((a,b)=>String(a.name).localeCompare(String(b.name),'bg')).map(p=>{const x=sumUp(p.l);
+          return [p.name,x.days,x.n,x.rd,x.dd,cn(x.t['мч']),cn(x.t['км']),p.l.filter(s=>s.auto).length,p.l.filter(s=>s.warn).length]})]});
+      rep.data=Object.assign({},r,{kind:'person',uid:'*'});grab('Всички смени',reportCsv);
+      rep.data=Object.assign({},r,{kind:'machine',uid:'*'});grab('По машини',machineReportCsv);
+      if(hasVeh()){rep.data=Object.assign({},r,{kind:'trip',uid:'*',veh:''});grab('Пътна книжка',tripCsv)}
+      const sv=svcRows();if(sv.length>1)sheets.push({name:'Обслужване',rows:sv});
+      const ov=view;view={f:'alert'};grab('Документи',docsCsv);view=ov;
+    }finally{rep.data=keep}
+    const a=document.createElement('a');a.href=URL.createObjectURL(xlsxBook(sheets));
+    a.download=`mesechen-otchet-${month}.xlsx`;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},4000);
+    lsSet('mp-pack-'+month,'1');toast('Отчетът е свален.');render();
+  }).catch(e=>{setBusy(false);if(e.message==='AUTH'){logout('Влез отново.');return}toast(e.message)});
+}
 function daysAgo(t){const n=Math.floor((today0()-new Date(t).setHours(0,0,0,0))/864e5);return n<=0?'днес':n===1?'от вчера':`от ${n} дни`}
 function today0(){const d=new Date();d.setHours(0,0,0,0);return d.getTime()}
 function faultCard(m){
@@ -822,7 +917,10 @@ function idleCard(m){
   const chip=!n?`<span class="chip c-n">${v?'няма записан курс':'не е работила в приложението'}</span>`
     :v?`<span class="chip ${n>=4?'c-bad':'c-warn'}">${n} дни без курс</span>`
     :`<span class="chip ${n>=3?'c-bad':n===2?'c-warn':'c-n'}">${ordBg(n)} ден без работа</span>`;
-  return `<div class="fcard">${mRow(m)}<div style="padding:0 6px 4px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">${chip}${n?`<span class="small muted">${v?'последен курс':'последна смяна'} ${fmt(m.lastAt)}${m.lastBy?' · '+esc(m.lastBy):''}</span>`:''}</div></div>`;
+  const long=n>=7&&!v;
+  return `<div class="fcard">${mRow(m)}<div style="padding:0 6px 4px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">${chip}${n?`<span class="small muted">${v?'последен курс':'последна смяна'} ${fmt(m.lastAt)}${m.lastBy?' · '+esc(m.lastBy):''}</span>`:''}</div>
+    ${long?`<div class="idlehint"><span class="small">Над седмица без работа — забравена ли е?</span>${isA()?`<div class="btns">${confirmKey==='is'+m.id?`<button class="btn sm danger" onclick="act('setStatus',{mid:'${m.id}',status:'спряна'},{ok:'Отбелязана като спряна.'})">Да, спряна е</button><button class="btn sm" onclick="confirmKey=null;render()">Отказ</button>`
+      :`<button class="btn sm" onclick="confirmKey='is${m.id}';render()">Отбележи като спряна</button><button class="btn sm" onclick="go('machineForm',{id:'${m.id}'})">Премести (смени обекта)</button>`}</div>`:''}</div>`:''}</div>`;
 }
 function faultsCsv(){
   if(fTab()==='idle'){
@@ -1200,6 +1298,7 @@ function reportView(){
   const us=[...db.users].sort((a,b)=>(R[a.role]-R[b.role])||a.name.localeCompare(b.name,'bg'));
   const kind=rep.kind||'person';
   return `<button class="btn" onclick="go('docs',{from:'report'})">📄 Документи и срокове</button>
+  <button class="btn" onclick="monthPack($('#rmonth')?$('#rmonth').value:rep.month)">📦 Месечен отчет — всичко в един Excel</button>
   <section class="card"><h2>Справка за месец</h2>
     <div class="segbar ${hasVeh()?'s3':''}"><button class="${kind==='person'?'on':''}" onclick="rep.kind='person';rep.data=null;render()">По машинист</button><button class="${kind==='machine'?'on':''}" onclick="rep.kind='machine';rep.data=null;render()">По машина</button>${hasVeh()?`<button class="${kind==='trip'?'on':''}" onclick="rep.kind='trip';rep.data=null;render()">Пътна книжка</button>`:''}</div>
     ${kind==='trip'?`<label for="rveh">Автомобил<select id="rveh"><option value="">Всички автомобили</option>${db.machines.filter(isVeh).sort((a,b)=>a.num.localeCompare(b.num)).map(m=>`<option value="${esc(m.num)}" ${rep.veh===m.num?'selected':''}>${esc(m.num)} · ${esc(m.type)} ${esc(m.model||'')}</option>`).join('')}</select></label>
@@ -1255,23 +1354,24 @@ function reportBody(){
     const ppl=Object.values(by).sort((a,b)=>String(a.name).localeCompare(String(b.name),'bg'));
     return `<section class="card">${head}<div class="small muted">${ppl.length} души · ${list.length} смени. Натисни човек за подробна справка.</div>
       <div class="list">${ppl.map(p=>{const x=sumUp(p.l);return `<button class="row" onclick="loadReport('${esc(p.id)}')"><div class="main"><div class="t">${esc(p.name)}</div>
-        <div class="s">${x.days} ${x.days===1?'ден':'дни'} · ${x.n} ${x.n===1?'смяна':'смени'}${x.rd?` · ${x.rd} ремонт`:''}${x.dd?` · ${x.dd} ${x.dd===1?'ден':'дни'} дежурен`:''}</div></div><div class="stack">${totLine(x.t)}</div></button>`}).join('')}</div></section>`;
+        <div class="s">${x.days} ${x.days===1?'ден':'дни'} · ${x.n} ${x.n===1?'смяна':'смени'}${x.rd?` · ${x.rd} ремонт`:''}${x.dd?` · ${x.dd} ${x.dd===1?'ден':'дни'} дежурен`:''}${p.l.some(s=>s.warn)?` · <span style="color:var(--warn);font-weight:600">⚠ ${p.l.filter(s=>s.warn).length}</span>`:''}</div></div><div class="stack">${totLine(x.t)}</div></button>`}).join('')}</div></section>`;
   }
   const x=sumUp(list);
   const byDay=[];list.forEach(s=>{const k=fmtD(s.startAt),l=byDay[byDay.length-1];if(l&&l.k===k)l.l.push(s);else byDay.push({k,t:s.startAt,l:[s]})});
   return `<section class="card">${head}
     <dl class="kv"><dt>Дни на работа</dt><dd><b>${x.days}</b> (${x.n} смени${x.rd?`, от тях ${x.rd} помощ при ремонт`:''})</dd>
       ${x.dd?`<dt>Дежурен</dt><dd><b>${x.dd}</b> ${x.dd===1?'ден':'дни'}</dd>`:''}
-      <dt>Общо</dt><dd>${totLine(x.t)}</dd></dl>
+      <dt>Общо</dt><dd>${totLine(x.t)}</dd>${(()=>{const w=list.filter(s=>s.warn).length;return w?`<dt>Внимание</dt><dd><b style="color:var(--warn)">⚠ ${w} ${w===1?'подозрителен запис':'подозрителни записа'}</b> (в жълто долу)</dd>`:''})()}</dl>
     ${x.per.length?`<h3>По машини</h3><div>${x.per.map(p=>`<div class="sh"><span class="num">${esc(p.num)}</span><span class="w">${esc(p.type)} ${esc(p.model)}</span><span class="mono">${nf(p.sum)} ${p.unit}</span><span class="x">${p.n} смени</span></div>`).join('')}</div>`:''}</section>
   <section class="card"><h3>По дни</h3>
     ${byDay.map(g=>`<div class="rday"><div class="rdh">${WD[new Date(g.t).getDay()]} ${g.k}</div>
-      ${g.l.map(s=>{if(s.kind==='дежурен')return dutyRow(s);const df=diffOf(s),h=hoursOf(s);return `<div class="ev ${s.kind==='ремонт'?'warn':s.endAt==null?'bad':'ok'}">
+      ${g.l.map(s=>{if(s.kind==='дежурен')return dutyRow(s);const df=diffOf(s),h=hoursOf(s);return `<div class="ev ${s.warn||s.kind==='ремонт'?'warn':s.endAt==null?'bad':'ok'}">
         <div class="h"><span class="num">${esc(s.num)}</span><span style="color:var(--ink);font-weight:600">${esc(s.type)} ${esc(s.model)}</span>${s.kind==='ремонт'?'<span class="chip c-warn">ремонт</span>':''}</div>
         <div class="small">${fmtT(s.startAt)}–${s.endAt?fmtT(s.endAt):'…'}${h!=null?` (${nf(h)} ч)`:''}${s.site?` · 📍 ${esc(s.site)}`:''}${s.route?` · 🧭 ${esc(s.route)}`:''}</div>
         <div class="mono small">${s.startVal!=null?nf(s.startVal):'—'} → ${s.endVal!=null?`${nf(s.endVal)} ${esc(s.unit)}`:s.endAt==null?'още работи':'?'}${df!=null?` · <b>+${nf(df)}</b>`:''}</div>
-        ${s.auto?'<div class="small muted">приключена автоматично</div>':''}</div>`}).join('')}</div>`).join('')}</section>`;
+        ${s.auto?'<div class="small muted">приключена автоматично</div>':''}${warnTxt(s)}</div>`}).join('')}</div>`).join('')}</section>`;
 }
+const warnTxt=s=>s.warn?`<div class="small" style="color:var(--warn);font-weight:600">⚠ ${esc(s.warn.join(' · '))}</div>`:'';
 function dutyRow(s){
   const lost=s.auto&&s.endAt!=null,h=lost?null:hoursOf(s);
   return `<div class="ev ${s.endAt==null?'bad':lost?'warn':'ok'}"><div class="h"><span class="chip c-n">🏠 Дежурен</span>${s.site?`<span style="color:var(--ink);font-weight:600">📍 ${esc(s.site)}</span>`:''}</div>
@@ -1350,7 +1450,9 @@ function zipStore(files){            // files: [[име, Uint8Array]] — ZIP б
   return new Blob([...parts,...cd,new Uint8Array([...u32(0x06054b50),...u16(0),...u16(0),...u16(files.length),...u16(files.length),...u32(cdSize),...u32(off),...u16(0)])],
     {type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
 }
-function xlsxBlob(rows,sheetName){
+function xlsxBlob(rows,sheetName){return xlsxBook([{name:sheetName||'Справка',rows}])}
+/* Книга с няколко листа: [{name, rows}] */
+function xlsxBook(sheets){
   const x=v=>String(v).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g,'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
   const col=n=>{let s='';n++;while(n){const m=(n-1)%26;s=String.fromCharCode(65+m)+s;n=Math.floor((n-1)/26)}return s};
   const val=v=>{                        // ="0123" → текст с нулата; „1447,5“ → число; иначе текст
@@ -1359,24 +1461,29 @@ function xlsxBlob(rows,sheetName){
     if(/^-?(0|[1-9]\d{0,14})([.,]\d+)?$/.test(s))return Number(s.replace(',','.'));
     return s;
   };
-  const data=rows.map(r=>r.map(val)),nc=Math.max(...data.map(r=>r.length)),nr=data.length,last=col(nc-1)+nr;
-  const widths=[...Array(nc)].map((_,c)=>Math.min(60,Math.max(6,...data.map(r=>String(r[c]??'').length))+2));
-  const sheetRows=data.map((r,i)=>`<row r="${i+1}">${r.map((v,c)=>{
-    if(v===null||v==='')return '';const ref=col(c)+(i+1),st=i===0?' s="1"':'';
-    return typeof v==='number'?`<c r="${ref}"${st}><v>${v}</v></c>`:`<c r="${ref}"${st} t="inlineStr"><is><t xml:space="preserve">${x(v)}</t></is></c>`}).join('')}</row>`).join('');
-  const NS='xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"',name=x(String(sheetName||'Справка').replace(/[\\\/?*\[\]:]/g,' ').slice(0,31));
-  const enc=new TextEncoder(),X='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
+  const NS='xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"',enc=new TextEncoder(),X='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
+  const used=new Set(),S=sheets.map((sh,k)=>{
+    const data=sh.rows.map(r=>r.map(val)),nc=Math.max(1,...data.map(r=>r.length)),nr=Math.max(1,data.length),last=col(nc-1)+nr;
+    const widths=[...Array(nc)].map((_,c)=>Math.min(60,Math.max(6,...data.map(r=>String(r[c]??'').length))+2));
+    const sheetRows=data.map((r,i)=>`<row r="${i+1}">${r.map((v,c)=>{
+      if(v===null||v==='')return '';const ref=col(c)+(i+1),st=i===0?' s="1"':'';
+      return typeof v==='number'?`<c r="${ref}"${st}><v>${v}</v></c>`:`<c r="${ref}"${st} t="inlineStr"><is><t xml:space="preserve">${x(v)}</t></is></c>`}).join('')}</row>`).join('');
+    let name=String(sh.name||'Лист '+(k+1)).replace(/[\\\/?*\[\]:']/g,' ').slice(0,31).trim()||'Лист '+(k+1);
+    while(used.has(name))name=(name.slice(0,28)+' '+(k+1));used.add(name);
+    return {name:x(name),nc,nr,last,xml:X+`<worksheet ${NS}><dimension ref="A1:${last}"/><sheetViews><sheetView workbookViewId="0"${k===0?' tabSelected="1"':''}><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/><cols>${widths.map((w,c)=>`<col min="${c+1}" max="${c+1}" width="${w}" customWidth="1"/>`).join('')}</cols><sheetData>${sheetRows}</sheetData><autoFilter ref="A1:${last}"/></worksheet>`};
+  });
   return zipStore([
-    ['[Content_Types].xml',enc.encode(X+'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>')],
+    ['[Content_Types].xml',enc.encode(X+'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'+S.map((_,k)=>`<Override PartName="/xl/worksheets/sheet${k+1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')+'<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>')],
     ['_rels/.rels',enc.encode(X+'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>')],
-    ['xl/workbook.xml',enc.encode(X+`<workbook ${NS} xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="${name}" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">'${name}'!$A$1:$${col(nc-1)}$${nr}</definedName></definedNames></workbook>`)],
-    ['xl/_rels/workbook.xml.rels',enc.encode(X+'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>')],
+    ['xl/workbook.xml',enc.encode(X+`<workbook ${NS} xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${S.map((s,k)=>`<sheet name="${s.name}" sheetId="${k+1}" r:id="rId${k+1}"/>`).join('')}</sheets><definedNames>${S.map((s,k)=>`<definedName name="_xlnm._FilterDatabase" localSheetId="${k}" hidden="1">'${s.name}'!$A$1:$${col(s.nc-1)}$${s.nr}</definedName>`).join('')}</definedNames></workbook>`)],
+    ['xl/_rels/workbook.xml.rels',enc.encode(X+'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+S.map((_,k)=>`<Relationship Id="rId${k+1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${k+1}.xml"/>`).join('')+`<Relationship Id="rId${S.length+1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`)],
     ['xl/styles.xml',enc.encode(X+`<styleSheet ${NS}><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`)],
-    ['xl/worksheets/sheet1.xml',enc.encode(X+`<worksheet ${NS}><dimension ref="A1:${last}"/><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/><cols>${widths.map((w,c)=>`<col min="${c+1}" max="${c+1}" width="${w}" customWidth="1"/>`).join('')}</cols><sheetData>${sheetRows}</sheetData><autoFilter ref="A1:${last}"/></worksheet>`)]
+    ...S.map((s,k)=>[`xl/worksheets/sheet${k+1}.xml`,enc.encode(s.xml)])
   ]);
 }
 /* Името е историческо: сваля вече .xlsx вместо .csv. */
 function downloadCsv(rows,name){
+  if(SINK){SINK.push(rows);return}
   const a=document.createElement('a');
   a.href=URL.createObjectURL(xlsxBlob(rows,'Справка'));
   a.download=name.replace(/\.csv$/,'.xlsx');document.body.appendChild(a);a.click();
@@ -1805,23 +1912,23 @@ function tripBody(){
         <div class="h"><span class="num">${esc(s.num)}</span>${s.kind==='незаписан'?'<span class="chip c-bad">незаписан пробег</span>':`<b style="color:var(--ink)">${esc(s.user||'')}</b>`}</div>
         <div class="small">${tripTime(s)}${s.route?` · 🧭 ${esc(s.route)}`:''}</div>
         <div class="mono small">${s.startVal!=null?nf(s.startVal):'—'} → ${s.endVal!=null?nf(s.endVal)+' км':s.endAt==null?'на път':'?'}${k!=null?` · <b>+${nf(k)} км</b>`:''}</div>
-        ${s.auto?'<div class="small muted">приключен автоматично</div>':''}</div>`}).join('')}</div>`).join('')}</section>`;
+        ${s.auto?'<div class="small muted">приключен автоматично</div>':''}${warnTxt(s)}</div>`}).join('')}</div>`).join('')}</section>`;
 }
 function tripCsv(){
   const d=rep.data,list=tripRows();
   downloadCsv([['Дата','Ден','Шофьор','Автомобил №','Вид','Марка и модел','Тръгване','Пристигане','Начален км','Краен км','Изминати км','Маршрут','Бележка'],
     ...list.map(s=>{const one=s.kind==='курс'||s.kind==='незаписан';return [fmtD(s.startAt),WD[new Date(s.startAt).getDay()],s.user,`="${s.num}"`,s.type,s.model,
       one?'':fmtT(s.startAt),s.endAt?fmtT(s.endAt):'',cn(s.startVal),cn(s.endVal),cn(diffOf(s)),s.route||'',
-      [s.kind==='незаписан'?'незаписан пробег — никой не го е записал':'',s.auto?'приключен автоматично':'',s.endAt==null?'на път':''].filter(Boolean).join(', ')]})],
+      [s.kind==='незаписан'?'незаписан пробег — никой не го е записал':'',s.auto?'приключен автоматично':'',s.endAt==null?'на път':'',s.warn?'⚠ '+s.warn.join('; '):''].filter(Boolean).join(', ')]})],
     `patna-knizhka-${d.month}${d.veh?'-'+d.veh:''}.csv`);
 }
 function reportCsv(){
   const d=rep.data;if(!d||!d.shifts.length)return;
   const q=v=>{const s=String(v??'');if(/^="\d+"$/.test(s))return s;return /[;"\r\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s};
   const n=v=>v==null?'':String(v).replace('.',',');
-  const rows=[['Дата','Ден','Машинист','Номер','Вид','Марка и модел','Обект','Начало','Край','Часове','Начално','Крайно','Разлика','Мярка','Бележка']];
+  const rows=[['Дата','Ден','Машинист','Номер','Вид','Марка и модел','Обект','Начало','Край','Часове','Начално','Крайно','Разлика','Мярка','Бележка','Внимание']];
   d.shifts.filter(s=>s.kind!=='незаписан').forEach(s=>{const du=s.kind==='дежурен',lost=du&&s.auto&&s.endAt!=null;rows.push([fmtD(s.startAt),WD[new Date(s.startAt).getDay()],s.user,du?'':`="${s.num}"`,du?'Дежурен':s.type,du?'':s.model,s.site,fmtT(s.startAt),s.endAt&&!lost?fmtT(s.endAt):'',
-    n(lost?null:hoursOf(s)),n(s.startVal),n(s.endVal),n(diffOf(s)),du?'':s.unit,[s.kind==='ремонт'?'помощ при ремонт':'',lost?'не е приключено — без часове':s.auto?'приключена автоматично':'',s.endAt==null?(du?'още е дежурен':'още работи'):''].filter(Boolean).join(', ')])});
+    n(lost?null:hoursOf(s)),n(s.startVal),n(s.endVal),n(diffOf(s)),du?'':s.unit,[s.kind==='ремонт'?'помощ при ремонт':'',lost?'не е приключено — без часове':s.auto?'приключена автоматично':'',s.endAt==null?(du?'още е дежурен':'още работи'):''].filter(Boolean).join(', '),s.warn?s.warn.join('; '):''])});
   const who=d.uid==='*'?'vsichki':String((db.users.find(u=>u.id===d.uid)||{}).name||'mashinist').replace(/[\\/:*?"<>|\s]+/g,'_');
   downloadCsv(rows,`spravka-${d.month}-${who}.csv`);
 }
