@@ -193,6 +193,13 @@ label.phbtn{flex-direction:row;align-items:center;justify-content:center;color:v
 .drivebar{border-color:var(--accent);background:var(--accent-soft)}
 .bkline{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;font-size:.85rem;color:var(--muted);padding:4px 2px}
 .dutybar .dic{font-size:1.4rem}.dutybar.on{border-color:var(--ink)}.dutybar .chev{color:var(--muted);font-size:1.4rem}
+.who{font-size:.78rem;color:var(--muted)}
+details.acts>summary{cursor:pointer;font-size:.85rem;font-weight:600;color:var(--muted)}
+.actl{display:flex;flex-direction:column;gap:4px;margin-top:6px;padding-left:10px;border-left:2px solid var(--line)}
+.act{font-size:.88rem;line-height:1.35}
+.actadd{display:flex;flex-direction:column;gap:8px}.actadd textarea{min-height:70px}
+.permbox{display:flex;flex-direction:column;gap:10px;border:1px solid var(--line);border-radius:12px;padding:12px}
+.pg{display:flex;flex-direction:column}.pgt{font-weight:700;font-size:.85rem;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin-top:4px}
 .daysum{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-size:.92rem;line-height:1.45}
 .packcard{border-color:var(--accent)}
 .idlehint{margin:0 6px 6px;padding:8px 10px;border-radius:10px;background:color-mix(in srgb,var(--warn) 12%,transparent);display:flex;flex-direction:column;gap:8px}
@@ -273,7 +280,20 @@ function setDb(r){db=r;me=r.me;saveCache()}
 const M=id=>db.machines.find(m=>m.id===id);
 const byNum=n=>db.machines.find(m=>m.num===String(n).trim());
 const openShiftOn=mid=>db.shifts.find(s=>s.machineId===mid&&s.endAt==null);
-const isA=()=>me&&me.role==='администратор';
+const MAINR='главен администратор';
+const isMain=()=>!!me&&me.role===MAINR;
+const isA=()=>!!me&&(me.role==='администратор'||isMain());          // администратор или главен
+const can=p=>!!me&&(isMain()||((me.perms)||[]).includes(p));      // право с отметка
+const canAny=(...ps)=>ps.some(can);
+/* Правата с отметки (главният ги дава от „Хора“). Изтриването е само на главния — не е отметка. */
+const PERM_GROUPS=[
+  ['Машини',[['m_edit','добавя и променя машини (данни, обект, състояние)'],['m_out','изважда от парка и протоколи']]],
+  ['Повреди и ремонти',[['d_new','въвежда и променя повреди'],['d_act','записва предприети действия'],['d_fix','отбелязва „поправена“ (и с това ремонт)'],['r_edit','въвежда ремонти и обслужване'],['batt','акумулатори']]],
+  ['Документи',[['doc_set','отмята кои документи има машината (с датите)'],['doc_date','сменя датите на документите']]],
+  ['Смени',[['sh_edit','поправя смени и дежурства']]],
+  ['Хора и обекти',[['ppl','добавя и променя машинисти и ръководители, вижда ПИН-овете'],['sites','добавя обекти']]]];
+const ALL_PERMS=PERM_GROUPS.flatMap(g=>g[1].map(x=>x[0]));
+const roleName=r=>r===MAINR?'главен администратор':r;
 const isVeh=m=>!!m&&m.cat==='автомобил';                      // бус, пикап, лека кола
 let homeCat=(()=>{try{return localStorage.getItem('mashinen-park-g2-cat')||'машина'}catch(e){return 'машина'}})();
 function setCat(c){homeCat=c;try{localStorage.setItem('mashinen-park-g2-cat',c)}catch(e){}view.type='';render()}
@@ -465,9 +485,8 @@ function header(){
 }
 function nav(){
   if(!me||me.role==='машинист')return '';
-  const tabs=isA()?[['home','Машини',IC.mach],['report','Справки',IC.rep],['people','Хора',IC.ppl],['sites','Обекти',IC.site]]
-                  :[['home','Машини',IC.mach],['report','Справки',IC.rep]];
-  const cur=['people','userForm'].includes(view.n)?'people':view.n==='sites'?'sites':view.n==='report'?'report':'home';
+  const tabs=[['home','Машини',IC.mach],['report','Справки',IC.rep],...(can('ppl')?[['people','Хора',IC.ppl]]:[]),...(can('sites')?[['sites','Обекти',IC.site]]:[])];
+  const cur=['people','userForm','pins','audit'].includes(view.n)?'people':view.n==='sites'?'sites':view.n==='report'?'report':'home';
   return `<nav class="nav"><div class="nav-in">${tabs.map(([k,l,i])=>`<button class="${cur===k?'on':''}" onclick="go('${k}')">${i}${l}</button>`).join('')}</div></nav>`;
 }
 function render(){
@@ -478,14 +497,18 @@ function render(){
   else{
     const v=view.n;
     b= v==='machine'?machineView(view.id)
-     : isA()&&v==='machineForm'?machineForm()
-     : isA()&&v==='damageForm'?damageForm()
-     : isA()&&v==='repairForm'?repairForm()
-     : isA()&&v==='people'?peopleView()
-     : isA()&&v==='pins'?pinsView()
-     : isA()&&v==='userForm'?userForm()
-     : isA()&&v==='sites'?sitesView()
-     : isA()&&v==='shiftForm'?shiftForm()
+     : can('m_edit')&&v==='machineForm'?machineForm()
+     : can('d_new')&&v==='damageForm'?damageForm()
+     : can('r_edit')&&v==='repairForm'?repairForm()
+     : can('d_fix')&&v==='fixForm'?fixForm()
+     : can('doc_set')&&v==='docsForm'?docsForm()
+     : v==='stale'?staleView()
+     : isMain()&&v==='audit'?auditView()
+     : can('ppl')&&v==='people'?peopleView()
+     : can('ppl')&&v==='pins'?pinsView()
+     : can('ppl')&&v==='userForm'?userForm()
+     : can('sites')&&v==='sites'?sitesView()
+     : can('sh_edit')&&v==='shiftForm'?shiftForm()
      : v==='report'?reportView()
      : v==='drive'?driveView()
      : v==='faults'?faultsView()
@@ -494,11 +517,11 @@ function render(){
      : v==='duty'?dutyView()
      : v==='forgot'?forgotView()
      : v==='svc'?svcView()
-     : isA()&&v==='dutyForm'?dutyForm()
-     : isA()&&v==='transferForm'?transferForm()
-     : isA()&&v==='battForm'?battForm()
-     : isA()&&v==='battOff'?battOffForm()
-     : isA()&&v==='receiveBack'?receiveBack()
+     : can('sh_edit')&&v==='dutyForm'?dutyForm()
+     : can('m_out')&&v==='transferForm'?transferForm()
+     : can('batt')&&v==='battForm'?battForm()
+     : can('batt')&&v==='battOff'?battOffForm()
+     : can('m_out')&&v==='receiveBack'?receiveBack()
      : homeView();
   }
   app.innerHTML=header()+`<main class="wrap">${b}</main>`+nav();
@@ -710,7 +733,7 @@ function homeView(){
       <div class="sumline">${Object.entries(per).map(([k,n])=>`<span class="chip c-n">${esc(k)}: ${n}</span>`).join('')}</div>
       <div class="list">${ms.map(mRow).join('')}</div>`;
   }
-  return `${daySummary()}${packCard()}${archiveCard()}${docsBanner()}${svcBar()}${forgotBar()}${driveBanner()}${catBar()}${faultTiles()}${dutyBar()}<section class="card"><h2>Търси по номер</h2>
+  return `${daySummary()}${packCard()}${archiveCard()}${docsBanner()}${svcBar()}${staleBar()}${forgotBar()}${driveBanner()}${catBar()}${faultTiles()}${dutyBar()}<section class="card"><h2>Търси по номер</h2>
     <label for="mq">Вътрешен номер
       <input id="mq" class="numin" inputmode="numeric" pattern="[0-9]*" maxlength="5" placeholder="0000" autocomplete="off" oninput="this.value=this.value.replace(/\\D/g,'');$('#mres').innerHTML=mSearch(this.value)" onkeydown="if(event.key==='Enter'){const m=byNum(this.value);if(m)go('machine',{id:m.id})}"></label>
     <div id="mres" class="list"></div></section>
@@ -718,14 +741,14 @@ function homeView(){
   <section class="card"><label for="mtype">${veh?'Вид автомобил':'Вид машина'}
     <select id="mtype" onchange="view.type=this.value;render()"><option value="">— избери, ако искаш списък —</option>${types.map(x=>`<option value="${esc(x)}" ${x===t?'selected':''}>${esc(x)} (${cm.filter(m=>m.type===x).length})</option>`).join('')}</select></label>
     ${typeBlock}</section>
-  ${isA()?`<button class="btn" onclick="go('machineForm',{cat:'${veh?'автомобил':'машина'}'})">+ Добави ${veh?'автомобил':'машина'}</button>`:''}
+  ${can('m_edit')?`<button class="btn" onclick="go('machineForm',{cat:'${veh?'автомобил':'машина'}'})">+ Добави ${veh?'автомобил':'машина'}</button>`:''}
   ${db.machines.length?`<button class="btn" onclick="machinesCsv()">⬇ Всички машини за Excel</button>`:''}
   ${(db.transfers||[]).length?`<button class="btn" onclick="transfersCsv()">⬇ Всички протоколи за Excel</button>`:''}
-  ${isA()&&db.backup?`<div class="bkline"><span>Резервно копие: <b>${db.backup.at?fmt(db.backup.at):'още няма'}</b>${db.backup.err?`<br><span style="color:var(--bad)">Последният опит не успя: ${esc(db.backup.err)}</span>`:''}</span>
+  ${isMain()&&db.backup?`<div class="bkline"><span>Резервно копие: <b>${db.backup.at?fmt(db.backup.at):'още няма'}</b>${db.backup.err?`<br><span style="color:var(--bad)">Последният опит не успя: ${esc(db.backup.err)}</span>`:''}</span>
     <button class="btn sm" onclick="act('backupNow',{},{ok:'Копието е направено — в Google Drive → Моят диск.'})">Направи копие сега</button></div>`:''}
-  ${isA()&&db.lastArchive?`<div class="small muted" style="padding:0 4px">🗄 Последен архив: ${esc(db.lastArchive)}</div>`:''}
+  ${isMain()&&db.lastArchive?`<div class="small muted" style="padding:0 4px">🗄 Последен архив: ${esc(db.lastArchive)}</div>`:''}
   ${db.retired&&db.retired.length?`<button class="btn" onclick="go('retired')">Изведени от парка · ${db.retired.length}</button>`:''}
-  ${!db.machines.length?`<div class="empty">Още няма машини.${isA()?' Добави първата с бутона горе.':''}</div>`:''}`;
+  ${!db.machines.length?`<div class="empty">Още няма машини.${can('m_edit')?' Добави първата с бутона горе.':''}</div>`:''}`;
 }
 /* Машини по обекти: за всеки обект колко машини има от всеки вид. Натискаш обект → списък по видове. */
 const openSites=new Set();
@@ -847,7 +870,7 @@ function svcRows(){
 }
 /* Годишен архив — картата се появява сама при администратора, когато има стари смени. */
 function archiveCard(){
-  if(!isA()||!db.archive)return '';
+  if(!isMain()||!db.archive)return '';
   return `<section class="card"><h3>🗄 Годишен архив</h3>
     <div class="small">Смените отпреди ${db.archive.before} г. могат да се преместят в отделна таблица „Машинен парк – архив“. Приложението остава бързо, а справките за тези месеци пак работят — четат от архива сами.</div>
     <div class="small muted">Досиетата показват смените от ${db.archive.before} г. насам. Отнема до минута — най-добре вечер.</div>
@@ -894,8 +917,8 @@ function faultCard(m){
   const ds=openDmg(m.id);
   return `<div class="fcard">${mRow(m)}
     ${ds.length?ds.map(d=>`<div class="ev ${d.status==='в ремонт'?'warn':'bad'}"><div class="h"><span class="chip ${DCLS[d.status]||'c-n'}">${esc(d.status)}</span><span>${fmtD(d.at)} · ${daysAgo(d.at)}</span></div>
-      <div>${esc(d.text)}</div>${d.service?`<div class="small muted">Сервиз: <b style="color:var(--ink)">${esc(d.service)}</b></div>`:''}</div>`).join('')
-      :`<div class="small muted" style="padding:0 4px">Няма записана повреда${isA()?' — добави я от досието.':'.'}</div>`}</div>`;
+      <div>${esc(d.text)}</div>${d.service?`<div class="small muted">Сервиз: <b style="color:var(--ink)">${esc(d.service)}</b></div>`:''}${lastActLine(d)}</div>`).join('')
+      :`<div class="small muted" style="padding:0 4px">Няма записана повреда${can('d_new')?' — добави я от досието.':'.'}</div>`}</div>`;
 }
 function faultsView(){
   const f=faultLists(),tab=fTab(),list=fList(f);
@@ -919,7 +942,7 @@ function idleCard(m){
     :`<span class="chip ${n>=3?'c-bad':n===2?'c-warn':'c-n'}">${ordBg(n)} ден без работа</span>`;
   const long=n>=7&&!v;
   return `<div class="fcard">${mRow(m)}<div style="padding:0 6px 4px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">${chip}${n?`<span class="small muted">${v?'последен курс':'последна смяна'} ${fmt(m.lastAt)}${m.lastBy?' · '+esc(m.lastBy):''}</span>`:''}</div>
-    ${long?`<div class="idlehint"><span class="small">Над седмица без работа — забравена ли е?</span>${isA()?`<div class="btns">${confirmKey==='is'+m.id?`<button class="btn sm danger" onclick="act('setStatus',{mid:'${m.id}',status:'спряна'},{ok:'Отбелязана като спряна.'})">Да, спряна е</button><button class="btn sm" onclick="confirmKey=null;render()">Отказ</button>`
+    ${long?`<div class="idlehint"><span class="small">Над седмица без работа — забравена ли е?</span>${can('m_edit')?`<div class="btns">${confirmKey==='is'+m.id?`<button class="btn sm danger" onclick="act('setStatus',{mid:'${m.id}',status:'спряна'},{ok:'Отбелязана като спряна.'})">Да, спряна е</button><button class="btn sm" onclick="confirmKey=null;render()">Отказ</button>`
       :`<button class="btn sm" onclick="confirmKey='is${m.id}';render()">Отбележи като спряна</button><button class="btn sm" onclick="go('machineForm',{id:'${m.id}'})">Премести (смени обекта)</button>`}</div>`:''}</div>`:''}</div>`;
 }
 function faultsCsv(){
@@ -955,17 +978,17 @@ function mRow(m){
 /* ---------- ДОСИЕ ---------- */
 function machineView(id){
   const m=M(id);if(!m)return homeView();
-  const A=isA();
-  const dmg=db.damages.filter(d=>d.machineId===id).sort((a,b)=>(a.status==='поправена')-(b.status==='поправена')||b.at-a.at);
+  const A=isA(),cE=can('m_edit');
+  const dmg=db.damages.filter(d=>d.machineId===id).sort((a,b)=>(a.status==='поправена')-(b.status==='поправена')||((b.closedAt||b.at)-(a.closedAt||a.at)));
   const reps=db.repairs.filter(r=>r.machineId===id).sort((a,b)=>b.at-a.at);
   const full=allShifts[id];
   if(!full&&!loadingShifts[id])setTimeout(()=>loadShifts(id));
   const lim=view.shN||FOLD_N;
   const shs=full?full.slice(0,lim):[];
   const cur=openShiftOn(id);
-  const stBtn=A?(confirmKey==='st'?`<div class="btns"><button class="btn sm ${m.status==='спряна'?'pri':'danger'}" onclick="act('setStatus',{mid:'${id}',status:'${m.status==='спряна'?'работи':'спряна'}'},{ok:'Състоянието е сменено.'})">Да, ${m.status==='спряна'?'работи':'спряна е'}</button><button class="btn sm" onclick="confirmKey=null;render()">Отказ</button></div>`
+  const stBtn=cE?(confirmKey==='st'?`<div class="btns"><button class="btn sm ${m.status==='спряна'?'pri':'danger'}" onclick="act('setStatus',{mid:'${id}',status:'${m.status==='спряна'?'работи':'спряна'}'},{ok:'Състоянието е сменено.'})">Да, ${m.status==='спряна'?'работи':'спряна е'}</button><button class="btn sm" onclick="confirmKey=null;render()">Отказ</button></div>`
       :`<button class="btn sm" onclick="confirmKey='st';render()">${m.status==='спряна'?'Отбележи: работи':'Отбележи: спряна'}</button>`):'';
-  const ask=A&&view.ask&&m.status==='спряна'?`<div class="okbox" style="display:flex;flex-direction:column;gap:10px">✓ Няма повече неотстранени повреди. Машината пак ли работи?
+  const ask=canAny('m_edit','d_new','d_fix')&&view.ask&&m.status==='спряна'?`<div class="okbox" style="display:flex;flex-direction:column;gap:10px">✓ Няма повече неотстранени повреди. Машината пак ли работи?
     <div class="btns"><button class="btn pri" onclick="view.ask=0;act('setStatus',{mid:'${id}',status:'работи'},{ok:'Отбелязано: машината работи.'})">Да, работи</button><button class="btn" onclick="view.ask=0;render()">Не, още е спряна</button></div></div>`:'';
   return `<button class="back" onclick="go('home',{type:view.type})">← Назад</button>${ask}
   <section class="card"><div class="toolbar"><div class="mhead"><span class="mnum">${esc(m.num)}</span><span class="muted">${esc(m.type)} · ${esc(m.model||'')}</span></div>${stChip(m.status)}</div>
@@ -975,20 +998,21 @@ function machineView(id){
       if(s.none)return `<dt>Обслужване</dt><dd><span class="muted">няма записано обслужване</span></dd>`;
       return `<dt>Обслужване</dt><dd>следващото при <b class="mono">${nf(s.next)} ${s.u}</b> · ${s.over?`<span style="color:var(--bad);font-weight:600">просрочено с ${nf(-s.left)} ${s.u}</span>`:s.due?`<span style="color:var(--warn);font-weight:600">след ${nf(s.left)} ${s.u}</span>`:`след ${nf(s.left)} ${s.u}`}</dd>`})()}
     <dt>Сега</dt><dd>${cur?`${esc(cur.user||'')}${cur.kind==='ремонт'?' (ремонт)':''}, от ${fmt(cur.startAt)}`:'Никой не е на машината'}</dd></dl>
-    ${A?`<div class="btns">${stBtn}<button class="btn sm" onclick="go('machineForm',{id:'${id}'})">Промени данните</button></div>`:''}</section>
+    ${cE?`<div class="btns">${stBtn}<button class="btn sm" onclick="go('machineForm',{id:'${id}'})">Промени данните</button></div>`
+      :can('doc_set')?`<div class="btns"><button class="btn sm" onclick="go('docsForm',{id:'${id}'})">Промени документите</button></div>`:''}
+    ${whoLine(m)}</section>
 
-  <section class="card"><div class="toolbar"><h3>Повреди · ${dmg.length}</h3>${A?`<button class="btn sm" onclick="go('damageForm',{mid:'${id}'})">+ Повреда</button>`:''}</div>
-    ${dmg.length?fold('dmg',dmg,d=>`<div class="ev ${d.status==='поправена'?'ok':d.status==='в ремонт'?'warn':'bad'}"><div class="h"><span class="chip ${DCLS[d.status]||'c-n'}">${esc(d.status)}</span><span>${fmtD(d.at)}</span>${d.closedAt?`<span>поправена ${fmtD(d.closedAt)}</span>`:''}${ownedAt(id,d.at)?'':'<span class="chip c-warn">извън нашия период</span>'}</div>
-      <div>${esc(d.text)}</div>${d.service?`<div class="small muted">Сервиз: <b style="color:var(--ink)">${esc(d.service)}</b></div>`:''}
-      ${A?`<button class="btn sm" style="align-self:flex-start" onclick="go('damageForm',{mid:'${id}',did:'${d.id}'})">Промени</button>`:''}</div>`,d=>d.status!=='поправена'):'<div class="empty">Няма записани повреди.</div>'}</section>
+  <section class="card"><div class="toolbar"><h3>Повреди · ${dmg.length}</h3>${can('d_new')?`<button class="btn sm" onclick="go('damageForm',{mid:'${id}'})">+ Повреда</button>`:''}</div>
+    ${dmg.length?fold('dmg',dmg,d=>dmgCard(d,m),d=>d.status!=='поправена'):'<div class="empty">Няма записани повреди.</div>'}</section>
 
-  <section class="card"><div class="toolbar"><h3>Ремонти и обслужване · ${reps.length}</h3>${A?`<button class="btn sm" onclick="go('repairForm',{mid:'${id}'})">+ Запис</button>`:''}</div>
+  <section class="card"><div class="toolbar"><h3>Ремонти и обслужване · ${reps.length}</h3>${can('r_edit')?`<button class="btn sm" onclick="go('repairForm',{mid:'${id}'})">+ Запис</button>`:''}</div>
     ${reps.length?fold('rep',reps,r=>`<div class="ev ok"><div class="h">${r.kind==='обслужване'?'<span class="chip c-ok">обслужване</span>':'<span class="chip c-n">ремонт</span>'}<b style="color:var(--ink)">${esc(r.service)}</b><span>${fmtD(r.at)}</span>${r.val!=null?`<span class="mono">при ${nf(r.val)} ${m.unit}</span>`:''}${ownedAt(id,r.at)?'':'<span class="chip c-warn">извън нашия период</span>'}</div><div>${esc(r.text)}</div>
-      ${A?`<button class="btn sm" style="align-self:flex-start" onclick="go('repairForm',{mid:'${id}',rid:'${r.id}'})">Промени</button>`:''}</div>`):'<div class="empty">Няма записани ремонти.</div>'}</section>
+      ${r.damageId?`<div class="small muted">по повреда${(()=>{const d=db.damages.find(x=>x.id===r.damageId);return d?` от ${fmtD(d.at)}: ${esc(d.text.slice(0,80))}`:''})()}</div>`:''}${whoLine(r)}
+      ${can('r_edit')?`<button class="btn sm" style="align-self:flex-start" onclick="go('repairForm',{mid:'${id}',rid:'${r.id}'})">Промени</button>`:''}</div>`):'<div class="empty">Няма записани ремонти.</div>'}</section>
 
   ${docsSection(m)}
-  ${battSection(m,A)}
-  ${transfersSection(m,A)}
+  ${battSection(m,can('batt'))}
+  ${transfersSection(m,can('m_out'))}
 
   <section class="card"><h3>Къде е била</h3>
     ${!full?'<div class="empty">Зареждане…</div>':placesHtml(id)}</section>
@@ -1022,9 +1046,9 @@ function placesHtml(id){
 function shiftRow(s,m){
   const diff=s.startVal!=null&&s.endVal!=null?` · +${nf(Math.round((s.endVal-s.startVal)*10)/10)}`:'';
   const endTxt=s.endAt==null?'още работи':s.endVal!=null?`${nf(s.endVal)} ${m.unit}`:'?';
-  const kick=s.endAt==null&&isA()?(confirmKey==='end'+s.id?` <button class="btn sm danger" onclick="act('endShift',{sid:'${s.id}'},{ok:'Смяната е приключена.'})">Да, приключи</button>`:` <button class="btn sm" onclick="confirmKey='end${s.id}';render()">Приключи</button>`):'';
+  const kick=s.endAt==null&&can('sh_edit')?(confirmKey==='end'+s.id?` <button class="btn sm danger" onclick="act('endShift',{sid:'${s.id}'},{ok:'Смяната е приключена.'})">Да, приключи</button>`:` <button class="btn sm" onclick="confirmKey='end${s.id}';render()">Приключи</button>`):'';
   return `<div class="sh"><span class="d">${fmtD(s.startAt)}</span><span class="w">${esc(s.user||'')}</span>${s.kind==='ремонт'?'<span class="chip c-warn">ремонт</span>':s.kind==='незаписан'?'<span class="chip c-bad">незаписан</span>':'<span></span>'}
-    <span class="v">${s.startVal!=null?nf(s.startVal):'—'} → ${endTxt}${diff}${kick}${isA()?` <button class="btn sm" onclick="go('shiftForm',{mid:'${m.id}',sid:'${s.id}'})">Поправи</button>`:''}</span>
+    <span class="v">${s.startVal!=null?nf(s.startVal):'—'} → ${endTxt}${diff}${kick}${can('sh_edit')?` <button class="btn sm" onclick="go('shiftForm',{mid:'${m.id}',sid:'${s.id}'})">Поправи</button>`:''}</span>
     ${s.site?`<span class="x">📍 ${esc(s.site)}</span>`:''}
     ${isVeh(m)?`<span class="x">🕒 ${tripTime(s)}${s.route?' · 🧭 '+esc(s.route):''}</span>`:''}
     ${s.auto?`<span class="x">приключена автоматично${s.endVal==null&&s.endAt!=null?' · крайното ще се попълни при следващото качване':''}</span>`:''}</div>`;
@@ -1053,7 +1077,7 @@ function shiftForm(){
     <div class="small muted">Ако това е последната смяна на машината, показанието на машината също ще се поправи.</div>
     <div id="sferr" class="err"></div>
     <div class="btns"><button class="btn pri" onclick="saveShiftFix()">Запази</button>
-      ${confirmKey==='del'?`<button class="btn danger" onclick="delShiftGo()">Да, изтрий смяната</button>`:`<button class="btn" onclick="confirmKey='del';render()">Изтрий смяната</button>`}</div></section>`;
+      ${!isMain()?'':confirmKey==='del'?`<button class="btn danger" onclick="delShiftGo()">Да, изтрий смяната</button>`:`<button class="btn" onclick="confirmKey='del';render()">Изтрий смяната</button>`}</div></section>`;
 }
 function saveShiftFix(){
   const g=x=>$(x)?$(x).value.trim().replace(',','.'):'';
@@ -1067,6 +1091,101 @@ function saveShiftFix(){
 function delShiftGo(){
   const mid=view.mid;
   act('delShift',{sid:view.sid},{err:'#sferr',ok:'Смяната е изтрита.',then:()=>go('machine',{id:mid})});
+}
+
+/* ---------- КОЙ Е ВЪВЕЛ / ПРОМЕНИЛ ---------- */
+function whoLine(o){
+  if(!o||(!o.by&&!o.editedBy))return '';
+  return `<div class="who">${o.by?`въвел: ${esc(o.by)}${o.madeAt?' · '+fmt(o.madeAt):''}`:''}${o.editedBy?`${o.by?' · ':''}променил: ${esc(o.editedBy)}${o.editedAt?' · '+fmt(o.editedAt):''}`:''}</div>`;
+}
+/* ---------- ПОВРЕДИ: дневник „Предприети действия“, „Поправена“ → ремонт, повторна повреда ---------- */
+const STALE_DAYS=3;
+const actsOf=d=>{try{const l=JSON.parse(d.acts||'[]');return Array.isArray(l)?l:[]}catch(e){return []}};
+const lastActAt=d=>{const l=actsOf(d);return l.length?l[l.length-1].t:d.at};
+const isStale=d=>d.status!=='поправена'&&(today0()-new Date(lastActAt(d)).setHours(0,0,0,0))/864e5>=STALE_DAYS;
+function lastActLine(d){
+  const l=actsOf(d),x=l[l.length-1];
+  const st=isStale(d)?`<div class="small" style="color:var(--warn);font-weight:600">⏳ ${l.length?'няма ново действие':'нищо не е предприето'} ${daysAgo(lastActAt(d)).replace(/^от /,'от ')}</div>`:'';
+  return (x?`<div class="small">🔧 <b>${fmtD(x.t)}</b> · ${esc(x.x)} <span class="muted">— ${esc(x.by||'')}</span></div>`:'')+st;
+}
+function dmgCard(d,m){
+  const l=actsOf(d),open=d.status!=='поправена',addOpen=view.act===d.id;
+  const rp=d.repairId&&db.repairs.find(r=>r.id===d.repairId);
+  return `<div class="ev ${!open?'ok':d.status==='в ремонт'?'warn':'bad'}"><div class="h"><span class="chip ${DCLS[d.status]||'c-n'}">${esc(d.status)}</span><span>${fmtD(d.at)}</span>${d.closedAt?`<span>поправена ${fmtD(d.closedAt)}</span>`:''}${ownedAt(m.id,d.at)?'':'<span class="chip c-warn">извън нашия период</span>'}</div>
+    ${d.prevFix&&open?`<div class="chip c-bad" style="align-self:flex-start;white-space:normal">↻ Повторна — поправена беше на ${esc(d.prevFix)}</div>`:''}
+    <div>${esc(d.text)}</div>${d.service?`<div class="small muted">Сервиз: <b style="color:var(--ink)">${esc(d.service)}</b></div>`:''}
+    ${l.length?`<details class="acts" ${open?'open':''}><summary>Предприети действия · ${l.length}</summary><div class="actl">${l.map(a=>`<div class="act"><b>${fmtD(a.t)}</b> ${esc(a.x)} <span class="muted">— ${esc(a.by||'')}</span></div>`).join('')}</div></details>`:''}
+    ${open&&isStale(d)?`<div class="small" style="color:var(--warn);font-weight:600">⏳ ${l.length?'няма ново действие':'нищо не е предприето'} ${daysAgo(lastActAt(d))}</div>`:''}
+    ${rp?`<div class="small muted">✓ записан ремонт: ${esc(rp.service)} · ${fmtD(rp.at)}</div>`:''}
+    ${whoLine(d)}
+    ${addOpen?`<div class="actadd"><textarea id="acttx" placeholder="напр. поръчан маркуч от Хидравлика ООД"></textarea><div id="acterr" class="err"></div>
+      <div class="btns"><button class="btn sm pri" onclick="addAct('${d.id}')">Запиши действието</button><button class="btn sm" onclick="view.act=null;render()">Отказ</button></div></div>`:''}
+    <div class="btns">${open&&can('d_act')&&!addOpen?`<button class="btn sm" onclick="view.act='${d.id}';render();setTimeout(()=>$('#acttx')&&$('#acttx').focus(),50)">+ Действие</button>`:''}
+      ${open&&can('d_fix')?`<button class="btn sm pri" onclick="go('fixForm',{did:'${d.id}'})">✓ Поправена</button>`:''}
+      ${!open&&canAny('d_fix','d_new')?(confirmKey==='ro'+d.id?`<button class="btn sm danger" onclick="act('reopenDamage',{did:'${d.id}'},{ok:'Повредата е отворена отново.'})">Да, пак е повредена</button><button class="btn sm" onclick="confirmKey=null;render()">Отказ</button>`
+        :`<button class="btn sm" onclick="confirmKey='ro${d.id}';render()">↻ Появи се отново</button>`):''}
+      ${can('d_new')?`<button class="btn sm" onclick="go('damageForm',{mid:'${m.id}',did:'${d.id}'})">Промени</button>`:''}</div></div>`;
+}
+function addAct(did){
+  const t=$('#acttx').value.trim();if(!t){$('#acterr').textContent='Напиши какво е направено.';return}
+  act('addDamageAct',{did,text:t},{err:'#acterr',ok:'Действието е записано.',then:()=>{view.act=null;render()}});
+}
+function fixForm(){
+  const d=db.damages.find(x=>x.id===view.did),m=d&&M(d.machineId);if(!m)return homeView();
+  const l=actsOf(d),last=l.length?l[l.length-1].x:'';
+  return `<button class="back" onclick="go('machine',{id:'${m.id}'})">← Назад</button>
+  <section class="card"><h2>✓ Повредата е поправена</h2>
+    <div><span class="num">${esc(m.num)}</span> <span class="muted">${esc(m.type)} ${esc(m.model||'')}</span></div>
+    <div class="small">Повреда от ${fmtD(d.at)}: <b>${esc(d.text)}</b></div>
+    <label for="fxdate">Дата на ремонта<input id="fxdate" type="date" max="${iso()}" value="${iso()}"></label>
+    <label for="fxsvc">Сервиз / кой я поправи<input id="fxsvc" list="svcl" value="${esc(d.service||'')}" autocomplete="off"></label>
+    <datalist id="svcl">${services().map(x=>`<option value="${esc(x)}">`).join('')}</datalist>
+    <label for="fxtxt">Какво е направено<textarea id="fxtxt">${esc(last)}</textarea></label>
+    <label for="fxval">${unitIn(m.unit)} (по желание)<input id="fxval" class="big-in" inputmode="decimal" value="" placeholder="${m.val!=null?nf(m.val):''}"></label>
+    <label class="chk pinrow"><input type="checkbox" id="fxrep" checked><span>Запиши и като ремонт в „Ремонти и обслужване“</span></label>
+    <div id="fxerr" class="err"></div>
+    <button class="btn pri" onclick="fixGo()">Запиши</button></section>`;
+}
+function fixGo(){
+  const d=db.damages.find(x=>x.id===view.did);if(!d)return;
+  const mid=d.machineId,mk=$('#fxrep').checked,svc=$('#fxsvc').value.trim(),t=$('#fxtxt').value.trim(),e=$('#fxerr');
+  if(mk&&(!svc||!t)){e.textContent='За ремонта попълни сервиза и какво е направено (или махни отметката).';return}
+  act('fixDamage',{did:d.id,date:$('#fxdate').value,service:svc,text:t,val:$('#fxval').value.trim().replace(',','.'),makeRepair:mk},
+    {err:'#fxerr',ok:mk?'Поправена — ремонтът е записан.':'Отбелязана като поправена.',then:()=>{const m=M(mid);go('machine',{id:mid,ask:m&&m.status==='спряна'&&!openDmg(mid).length?1:0})}});
+}
+/* Повреди без действие от 3+ дни — лента на началния екран */
+const staleList=()=>db.damages.filter(d=>isStale(d)&&M(d.machineId)).sort((a,b)=>lastActAt(a)-lastActAt(b));
+function staleBar(){
+  const l=staleList();if(!l.length)return '';
+  return `<button class="row docbar" onclick="go('stale')"><div class="main"><div class="t">⏳ Повреди без действие от ${STALE_DAYS}+ дни: <b>${l.length}</b></div><div class="s">Никой не е записал какво се прави по тях</div></div><span>→</span></button>`;
+}
+function staleView(){
+  const l=staleList();
+  return `<button class="back" onclick="go('home')">← Назад</button><h2>Повреди без действие · ${l.length}</h2>
+  <div class="small muted">Отворени повреди, по които от ${STALE_DAYS} или повече дни няма записано „предприето действие“.</div>
+  ${l.length?l.map(d=>{const m=M(d.machineId);return `<div class="fcard">${mRow(m)}<div class="ev ${d.status==='в ремонт'?'warn':'bad'}"><div class="h"><span class="chip ${DCLS[d.status]||'c-n'}">${esc(d.status)}</span><span>${fmtD(d.at)}</span></div><div>${esc(d.text)}</div>${lastActLine(d)}</div></div>`}).join('')
+    :'<div class="okbox">По всички повреди се работи.</div>'}`;
+}
+/* Само документите (за който може да отмята документи, но не и да променя машината) */
+function docsForm(){
+  const m=M(view.id);if(!m)return homeView();
+  return `<button class="back" onclick="go('machine',{id:'${m.id}'})">← Назад</button>
+  <section class="card"><h2>Документи</h2><div><span class="num">${esc(m.num)}</span> <span class="muted">${esc(m.type)} ${esc(m.model||'')}</span></div>
+    <div class="pair"><label for="fplate">Рег. номер<input id="fplate" value="${esc(m.plate||'')}" autocomplete="off"></label><label for="fvin">VIN<input id="fvin" value="${esc(m.vin||'')}" autocomplete="off"></label></div>
+    ${docsField(m)}
+    <div id="dferr" class="err"></div>
+    <button class="btn pri" onclick="act('saveDocs',{mid:'${m.id}',docs:readDocs(),plate:$('#fplate').value.trim(),vin:$('#fvin').value.trim()},{err:'#dferr',ok:'Документите са записани.',then:()=>go('machine',{id:'${m.id}'})})">Запази</button></section>`;
+}
+/* Дневник на промените — само главният */
+let audit={list:null,who:''};
+function auditView(){
+  if(!audit.list){call('auditLog',{}).then(r=>{audit.list=r.log||[];render()}).catch(e=>toast(e.message));}
+  const l=(audit.list||[]).filter(x=>!audit.who||x.who===audit.who),ws=[...new Set((audit.list||[]).map(x=>x.who))].sort();
+  return `<button class="back" onclick="go('people')">← Назад</button>
+  <div class="toolbar"><h2>Дневник на промените</h2>${l.length?`<button class="btn sm" onclick="downloadCsv([['Кога','Кой','Действие','Подробно'],...audit.list.filter(x=>!audit.who||x.who===audit.who).map(x=>[fmt(x.logAt),x.who,x.what,x.detail])],'dnevnik-'+iso()+'.csv')">⬇ Excel</button>`:''}</div>
+  <div class="small muted">Кой какво е въвел или променил (последните 1000). Вижда го само главният администратор.</div>
+  <label for="aw">Човек<select id="aw" onchange="audit.who=this.value;render()"><option value="">Всички</option>${ws.map(w=>`<option ${audit.who===w?'selected':''}>${esc(w)}</option>`).join('')}</select></label>
+  ${!audit.list?'<div class="empty">Зарежда…</div>':l.length?`<div class="list">${l.map(x=>`<div class="row" style="cursor:default"><div class="main"><div class="t">${esc(x.what)}</div><div class="s">${esc(x.detail||'')}</div><div class="s">${fmt(x.logAt)} · ${esc(x.who)}</div></div></div>`).join('')}</div>`:'<div class="empty">Още няма записи.</div>'}`;
 }
 
 /* ---------- АДМИН: формуляри ---------- */
@@ -1099,7 +1218,7 @@ function machineForm(){
     <label for="fst">Състояние<select id="fst"><option ${m?.status!=='спряна'?'selected':''}>работи</option><option ${m?.status==='спряна'?'selected':''}>спряна</option></select></label>
     <div id="ferr" class="err"></div>
     <div class="btns"><button class="btn pri" onclick="saveMachine()">Запази</button>
-    ${m&&confirmKey!=='del'?`<button class="btn" onclick="confirmKey='del';rmWhy='';render()">Махни машината</button>`:''}</div></section>
+    ${m&&confirmKey!=='del'&&can('m_out')?`<button class="btn" onclick="confirmKey='del';rmWhy='';render()">Махни машината</button>`:''}</div></section>
   ${m&&confirmKey==='del'?`<section class="card" style="border-color:var(--bad)"><h2>Махни ${esc(m.num)}</h2>
     <div>Защо махаш машината?</div>
     <div class="btns">${['прехвърлена','продадена','бракувана'].map(r=>`<button class="btn ${rmWhy===r?'pri':''}" onclick="rmWhy='${r}';render()">${r[0].toUpperCase()+r.slice(1)}</button>`).join('')}</div>
@@ -1111,11 +1230,11 @@ function machineForm(){
     ${rmWhy?`<button class="btn danger" onclick="retireGo('${m.id}')">Изведи от парка</button>`:''}
     <div class="small muted">Машината изчезва от всички списъци и машинистите не могат да я избират. Историята ѝ остава в справките. Може да се върне от „Изведени от парка“ на началния екран.</div>
     <div id="rmerr" class="err"></div>
-    <details class="grp" style="border-color:var(--bad)"><summary style="font-family:var(--f-body);font-size:.95rem;color:var(--bad)">Изтрий напълно (пробна или въведена по грешка)</summary>
+    ${isMain()?`<details class="grp" style="border-color:var(--bad)"><summary style="font-family:var(--f-body);font-size:.95rem;color:var(--bad)">Изтрий напълно (пробна или въведена по грешка)</summary>
       <div style="padding:0 16px 16px;display:flex;flex-direction:column;gap:10px">
       <div class="small">Изтрива машината <b>и цялата ѝ история</b> — смени, повреди, ремонти. Не може да се върне. За истински машини ползвай причините горе.</div>
       <label for="delconf">Напиши номера ${esc(m.num)} за потвърждение<input id="delconf" class="mono" inputmode="numeric" maxlength="5" autocomplete="off"></label>
-      <button class="btn danger" onclick="if($('#delconf').value.trim()!=='${esc(m.num)}'){$('#rmerr').textContent='Напиши точно номера ${esc(m.num)}.';return}act('delMachine',{id:'${m.id}',confirm:$('#delconf').value.trim()},{err:'#rmerr',ok:'Машината и историята ѝ са изтрити.',then:()=>go('home')})">Изтрий завинаги</button></div></details>
+      <button class="btn danger" onclick="if($('#delconf').value.trim()!=='${esc(m.num)}'){$('#rmerr').textContent='Напиши точно номера ${esc(m.num)}.';return}act('delMachine',{id:'${m.id}',confirm:$('#delconf').value.trim()},{err:'#rmerr',ok:'Машината и историята ѝ са изтрити.',then:()=>go('home')})">Изтрий завинаги</button></div></details>`:''}
     <div class="btns">
       <button class="btn sm" onclick="confirmKey=null;rmWhy='';render()">Отказ</button></div></section>`:''}`;
 }
@@ -1145,6 +1264,7 @@ function saveMachine(){
 }
 function services(){return [...new Set([...db.repairs.map(r=>r.service),...db.damages.map(d=>d.service)].filter(Boolean))].sort((a,b)=>a.localeCompare(b,'bg'))}
 function delBtn(kind,id,mid){
+  if(!isMain())return '';            // изтриване — само главният администратор
   return confirmKey==='del'?`<button class="btn danger" onclick="act('${kind}',{id:'${id}'},{ok:'Изтрито.',then:()=>go('machine',{id:'${mid}'})})">Да, изтрий</button>`
     :`<button class="btn" onclick="confirmKey='del';render()">Изтрий</button>`;
 }
@@ -1156,7 +1276,9 @@ function damageForm(){
     <div><span class="num">${esc(m.num)}</span> <span class="muted">${esc(m.type)} ${esc(m.model||'')}</span></div>
     <label for="ddate">Дата<input id="ddate" type="date" value="${iso(d?.at)}"></label>
     <label for="dtext">Какво се е повредило<textarea id="dtext" placeholder="напр. тече хидравлично масло от стрелата">${esc(d?.text)}</textarea></label>
-    <label for="dst">Статус<select id="dst">${['повредена','в ремонт','поправена'].map(s=>`<option ${(d?.status||'повредена')===s?'selected':''}>${s}</option>`).join('')}</select></label>
+    ${d&&d.status==='поправена'?`<div class="small muted">Поправена на ${fmtD(d.closedAt)}. Ако пак се появи — „↻ Появи се отново“ в досието.</div><input type="hidden" id="dst" value="поправена">`
+      :`<label for="dst">Статус<select id="dst">${['повредена','в ремонт'].map(s=>`<option ${(d?.status||'повредена')===s?'selected':''}>${s}</option>`).join('')}</select></label>
+      <div class="small muted">Когато е оправена — „✓ Поправена“ в досието: записва и ремонта.</div>`}
     <label for="dsvc">Сервиз<input id="dsvc" list="svcl" value="${esc(d?.service)}" placeholder="попълни, когато е ясен"></label>
     <datalist id="svcl">${services().map(s=>`<option value="${esc(s)}">`).join('')}</datalist>
     ${!d&&m.status!=='спряна'?`<div class="seg"><label><input type="checkbox" id="dstop"> Машината е спряна заради тази повреда</label></div>`:''}
@@ -1200,7 +1322,7 @@ function saveRepair(){
 let pinSel=null;
 function pinsView(){
   const R={'ръководител':1,'машинист':2};
-  const us=db.users.filter(u=>u.role!=='администратор').sort((a,b)=>(R[a.role]-R[b.role])||a.name.localeCompare(b.name,'bg'));
+  const us=db.users.filter(u=>(u.role==='машинист'||u.role==='ръководител')&&u.pin).sort((a,b)=>(R[a.role]-R[b.role])||a.name.localeCompare(b.name,'bg'));
   if(!pinSel)pinSel=new Set(us.filter(u=>u.role==='машинист').map(u=>u.id));
   const role=view.role||'',vis=us.filter(u=>!role||u.role===role),n=us.filter(u=>pinSel.has(u.id)).length;
   return `<button class="back" onclick="go('people')">← Назад</button>
@@ -1215,10 +1337,10 @@ function pinsView(){
 }
 function pinAll(on){
   const role=view.role||'';
-  db.users.filter(u=>u.role!=='администратор'&&(!role||u.role===role)).forEach(u=>pinSel[on?'add':'delete'](u.id));render();
+  db.users.filter(u=>(u.role==='машинист'||u.role==='ръководител')&&u.pin&&(!role||u.role===role)).forEach(u=>pinSel[on?'add':'delete'](u.id));render();
 }
 function printPins(){
-  const us=db.users.filter(u=>u.role!=='администратор'&&pinSel.has(u.id)).sort((a,b)=>a.name.localeCompare(b.name,'bg'));
+  const us=db.users.filter(u=>(u.role==='машинист'||u.role==='ръководител')&&u.pin&&pinSel.has(u.id)).sort((a,b)=>a.name.localeCompare(b.name,'bg'));
   if(!us.length){$('#perr').textContent='Отметни поне един човек.';return}
   const url=location.origin+location.pathname.replace(/index\.html$/,'');
   const card=u=>`<div class="c"><div class="t">МАШИНЕН ПАРК</div><div class="n">${esc(u.name)}</div>
@@ -1244,13 +1366,15 @@ function printPins(){
 
 /* ---------- АДМИН: хора ---------- */
 function peopleView(){
-  const R={'администратор':0,'ръководител':1,'машинист':2};
+  const R={'главен администратор':-1,'администратор':0,'ръководител':1,'машинист':2};
   const us=[...db.users].sort((a,b)=>(R[a.role]-R[b.role])||a.name.localeCompare(b.name,'bg'));
   const weak=us.find(u=>u.id===me.id&&u.pin==='1111');
   return `${weak?`<div class="alert">Смени си ПИН-а! Сега е 1111 и всеки може да влезе като администратор.</div>`:''}
   <div class="toolbar"><h2>Хора · ${us.length}</h2><button class="btn sm pri" onclick="go('userForm')">+ Добави човек</button></div>
   <button class="btn" onclick="go('pins')">🖨 Листчета с ПИН-ове за раздаване</button>
-  <div class="list">${us.map(u=>`<button class="row" onclick="go('userForm',{id:'${u.id}'})"><div class="main"><div class="t">${esc(u.name)}${u.id===me.id?' (ти)':''}</div><div class="s">${esc(u.role)}</div></div><span class="num">${esc(u.pin)}</span></button>`).join('')}</div>`;
+  ${isMain()?`<button class="btn" onclick="audit.list=null;go('audit')">📜 Дневник на промените</button>`:''}
+  <div class="list">${us.map(u=>{const edit=isMain()||(u.role==='машинист'||u.role==='ръководител');
+    return `<button class="row" ${edit?`onclick="go('userForm',{id:'${u.id}'})"`:'style="cursor:default"'}><div class="main"><div class="t">${esc(u.name)}${u.id===me.id?' (ти)':''}</div><div class="s">${esc(roleName(u.role))}${isMain()&&(u.role==='администратор'||u.role==='ръководител')?` · ${(u.perms||[]).length} от ${ALL_PERMS.length} права`:''}</div></div>${u.pin?`<span class="num">${esc(u.pin)}</span>`:''}</button>`}).join('')}</div>`;
 }
 function suggestPin(){
   const used=new Set(db.users.map(u=>u.pin));
@@ -1259,29 +1383,39 @@ function suggestPin(){
 }
 function userForm(){
   const u=view.id?db.users.find(x=>x.id===view.id):null;
-  const self=u&&u.id===me.id;
+  const self=u&&u.id===me.id,main=u&&u.role===MAINR;
+  if(view.role===undefined)view.role=u?u.role:'машинист';
+  if(!view.perms)view.perms=new Set(u&&u.perms?u.perms:defPerms(view.role));
+  const r=view.role,showP=isMain()&&!main&&(r==='администратор'||r==='ръководител');
   return `<button class="back" onclick="go('people')">← Назад</button>
   <section class="card"><h2>${u?'Промени човек':'Нов човек'}</h2>
     <label for="uname">Име и фамилия<input id="uname" value="${esc(u?.name)}" autocomplete="off"></label>
-    <label for="urole">Роля<select id="urole" ${self?'disabled':''}>
-      <option value="машинист" ${(u?.role||'машинист')==='машинист'?'selected':''}>Машинист — въвежда смените си</option>
-      <option value="ръководител" ${u?.role==='ръководител'?'selected':''}>Ръководител — гледа машините и досиетата</option>
-      <option value="администратор" ${u?.role==='администратор'?'selected':''}>Администратор — въвежда всичко</option></select></label>
+    ${main?`<div class="small"><b>Главен администратор</b> — всички права, единствен може да прави администратори и да изтрива.</div>`
+    :`<label for="urole">Роля<select id="urole" ${self?'disabled':''} onchange="view.role=this.value;view.perms=new Set(defPerms(this.value));render()">
+      <option value="машинист" ${r==='машинист'?'selected':''}>Машинист — въвежда смените си</option>
+      <option value="ръководител" ${r==='ръководител'?'selected':''}>Ръководител — гледа всичко</option>
+      ${isMain()?`<option value="администратор" ${r==='администратор'?'selected':''}>Администратор</option>`:''}</select></label>`}
+    ${showP?`<div class="permbox"><div><b>Какво може да прави</b> <span class="small muted">· изтриване може само главният</span></div>
+      <div class="btns"><button class="btn sm" onclick="view.perms=new Set(ALL_PERMS);render()">Всичко</button><button class="btn sm" onclick="view.perms=new Set();render()">Нищо</button></div>
+      ${PERM_GROUPS.map(([g,ps])=>`<div class="pg"><div class="pgt">${g}</div>${ps.map(([k,l])=>`<label class="chk pinrow"><input type="checkbox" ${view.perms.has(k)?'checked':''} onchange="view.perms[this.checked?'add':'delete']('${k}')"><span>${l}</span></label>`).join('')}</div>`).join('')}</div>`:''}
     <label for="upin">ПИН (4 цифри, различен за всеки)
       <input id="upin" class="big-in" inputmode="numeric" maxlength="4" value="${esc(u?u.pin:suggestPin())}" autocomplete="off"></label>
     <button class="btn sm" style="align-self:flex-start" onclick="$('#upin').value=suggestPin()">Измисли ми ПИН</button>
     <div id="uerr" class="err"></div>
     <div class="btns"><button class="btn pri" onclick="saveUser()">Запази</button>
-    ${u&&!self?(confirmKey==='del'?`<button class="btn danger" onclick="act('delUser',{id:'${u.id}'},{ok:'Изтрит.',then:()=>go('people')})">Да, изтрий</button>`:`<button class="btn" onclick="confirmKey='del';render()">Изтрий</button>`):''}</div></section>`;
+    ${u&&!self&&isMain()?(confirmKey==='del'?`<button class="btn danger" onclick="act('delUser',{id:'${u.id}'},{ok:'Изтрит.',then:()=>go('people')})">Да, изтрий</button>`:`<button class="btn" onclick="confirmKey='del';render()">Изтрий</button>`):''}</div></section>`;
 }
+function defPerms(r){return r==='администратор'?ALL_PERMS.slice():r==='ръководител'?['doc_date']:[]}
 function saveUser(){
-  const n=$('#uname').value.trim(),r=$('#urole').value,p=$('#upin').value.trim();
+  const u=view.id?db.users.find(x=>x.id===view.id):null;
+  const n=$('#uname').value.trim(),r=$('#urole')?$('#urole').value:(u?u.role:'машинист'),p=$('#upin').value.trim();
   if(!n){$('#uerr').textContent='Въведи име.';return}
   if(!/^\d{4}$/.test(p)){$('#uerr').textContent='ПИН-ът трябва да е точно 4 цифри.';return}
   const clash=db.users.find(u=>u.pin===p&&u.id!==view.id);
   if(clash){$('#uerr').textContent=`Този ПИН вече е на ${clash.name}. Избери друг.`;return}
   const id=view.id||null;
-  act('saveUser',{id,name:n,role:r,pin:p},{err:'#uerr',ok:`${n} е записан. ПИН: ${p}`,then:()=>{if(id===me.id){pin=p;savePin()}go('people')}});
+  const perms=isMain()&&(r==='администратор'||r==='ръководител')?[...view.perms]:undefined;
+  act('saveUser',{id,name:n,role:r,pin:p,perms},{err:'#uerr',ok:`${n} е записан. ПИН: ${p}`,then:()=>{if(id===me.id){pin=p;savePin()}go('people')}});
 }
 
 /* ---------- СПРАВКИ (ръководител и администратор) ---------- */
@@ -1294,7 +1428,7 @@ const diffOf=s=>s.startVal!=null&&s.endVal!=null?Math.round((s.endVal-s.startVal
 const hoursOf=s=>s.endAt&&s.startAt?Math.round((s.endAt-s.startAt)/36e5*10)/10:null;
 function reportView(){
   if(!rep.month)rep.month=monthOpts()[0][0];
-  const R={'машинист':0,'ръководител':1,'администратор':2};
+  const R={'машинист':0,'ръководител':1,'администратор':2,'главен администратор':3};
   const us=[...db.users].sort((a,b)=>(R[a.role]-R[b.role])||a.name.localeCompare(b.name,'bg'));
   const kind=rep.kind||'person';
   return `<button class="btn" onclick="go('docs',{from:'report'})">📄 Документи и срокове</button>
@@ -1377,7 +1511,7 @@ function dutyRow(s){
   return `<div class="ev ${s.endAt==null?'bad':lost?'warn':'ok'}"><div class="h"><span class="chip c-n">🏠 Дежурен</span>${s.site?`<span style="color:var(--ink);font-weight:600">📍 ${esc(s.site)}</span>`:''}</div>
     <div class="small">${fmtT(s.startAt)}–${s.endAt&&!lost?fmtT(s.endAt):'…'}${h!=null?` (${nf(h)} ч)`:''}${s.endAt==null?' · още е дежурен':''}</div>
     ${lost?'<div class="small" style="color:var(--warn)">не е приключено — без часове</div>':''}
-    ${isA()?`<button class="btn sm" style="align-self:flex-start" onclick="go('dutyForm',{sid:'${s.id}'})">Поправи</button>`:''}</div>`;
+    ${can('sh_edit')?`<button class="btn sm" style="align-self:flex-start" onclick="go('dutyForm',{sid:'${s.id}'})">Поправи</button>`:''}</div>`;
 }
 /* АДМИН: поправка на дежурство — обект и часове (денят остава същият) */
 function dutyForm(){
@@ -1393,7 +1527,7 @@ function dutyForm(){
     ${s.endAt==null?'<div class="small muted">Още е дежурен — остави „Край“ празно, за да продължи.</div>':lost?'<div class="small muted">Напиши до колко часа е бил, за да се броят часовете.</div>':''}
     <div id="dferr" class="err"></div>
     <div class="btns"><button class="btn pri" onclick="saveDutyFix()">Запази</button>
-      ${confirmKey==='deld'?`<button class="btn danger" onclick="act('delShift',{sid:'${s.id}'},{err:'#dferr',ok:'Дежурството е изтрито.',then:dutyBack})">Да, изтрий</button>`:`<button class="btn" onclick="confirmKey='deld';render()">Изтрий</button>`}</div></section>`;
+      ${!isMain()?'':confirmKey==='deld'?`<button class="btn danger" onclick="act('delShift',{sid:'${s.id}'},{err:'#dferr',ok:'Дежурството е изтрито.',then:dutyBack})">Да, изтрий</button>`:`<button class="btn" onclick="confirmKey='deld';render()">Изтрий</button>`}</div></section>`;
 }
 function dutyBack(){go('report');loadReport(rep.uid)}
 function saveDutyFix(){
@@ -1542,6 +1676,7 @@ function readDocs(){
 }
 /* бърза смяна на датата (от досието и от справката) */
 function docEdit(m,x){
+  if(!canAny('doc_date','doc_set'))return '';
   const key=m.id+'|'+docsOf(m).findIndex(y=>y.t===x.t);     // по номер в списъка — без кавички в имената
   if(view.edit!==key)return `<button class="btn sm" onclick="view.edit='${key}';render()">Смени датата</button>`;
   return `<span class="docedit"><input type="date" id="dedit" value="${esc(x.d||'')}"><button class="btn sm pri" onclick="saveDocDate('${m.id}')">Запази</button><button class="btn sm" onclick="view.edit=null;render()">Отказ</button></span>`;
@@ -1553,7 +1688,7 @@ function saveDocDate(mid){
 }
 function docsSection(m){
   const l=docsOf(m);
-  if(!l.length&&!isA())return '';
+  if(!l.length&&!canAny('doc_set','m_edit'))return '';
   return `<section class="card"><h3>Документи и срокове · ${l.length}</h3>
     ${l.length?`<div>${l.slice().sort((a,b)=>(a.d||'0')<(b.d||'0')?-1:1).map(x=>{const s=docState(x);return `<div class="dline"><div><b>${esc(x.t)}</b><br><span class="small">${x.d?'валиден до '+fmtIso(x.d):'—'}</span></div>
       <div class="stack"><span class="chip ${s.cls}">${s.txt}</span>${docEdit(m,x)}</div></div>`}).join('')}</div>`
@@ -1666,8 +1801,9 @@ function transfersSection(m,A){
     ${list.length?fold('prot',list,t=>`<div class="ev ${t.dir==='приемане'?'ok':'warn'}">
       <div class="h"><b style="color:var(--ink)">${t.dir==='приемане'?'↓ Приета от':'↑ Предадена на'} ${esc(t.firm)}</b></div>
       <div class="small">${t.protAt?fmtD(t.protAt):''} · ${t.protNo?'протокол № '+esc(t.protNo):'протокол без номер'}</div>
+      ${whoLine(t)}
       <div class="btns"><button class="btn sm" onclick="showT('${t.id}')">📷 Виж протокола (${String(t.photos||'').split(',').filter(String).length})</button>
-        ${A?(confirmKey==='dt'+t.id?`<button class="btn sm danger" onclick="act('delTransfer',{id:'${t.id}'},{ok:'Протоколът е изтрит.'})">Да, изтрий</button>`
+        ${isMain()?(confirmKey==='dt'+t.id?`<button class="btn sm danger" onclick="act('delTransfer',{id:'${t.id}'},{ok:'Протоколът е изтрит.'})">Да, изтрий</button>`
           :`<button class="btn sm" onclick="confirmKey='dt${t.id}';render()">Изтрий</button>`):''}</div></div>`)
       :legacy||'<div class="empty">Няма записани протоколи.</div>'}</section>`;
 }
@@ -1766,12 +1902,13 @@ function battRow(b,m,A){
     ${b.seller?`<div class="small muted">Откъде: ${esc(b.seller)}</div>`:''}
     ${b.fromNum?`<div class="small muted">Преместен от машина <b style="color:var(--ink)">${esc(b.fromNum)}</b></div>`:''}
     ${!on?`<div class="small"><b>${b.status==='върнат по гаранция'?'Върнат по гаранция':b.status==='преместен'?'Преместен':'Свален'} на ${b.offAt?fmtD(b.offAt):'—'}</b>${b.note?' · '+esc(b.note):''}</div>`:b.note?`<div class="small muted">${esc(b.note)}</div>`:''}
+    ${whoLine(b)}
     <div class="btns"><button class="btn sm" onclick="showB('${b.id}')">📷 Гаранционна карта (${n})</button>
       ${A&&on?`<button class="btn sm" onclick="go('battOff',{id:'${b.id}',mode:'гаранция'})">↩ Върнат по гаранция</button>
         <button class="btn sm" onclick="go('battOff',{id:'${b.id}',mode:'премести'})">⇄ Премести на друга машина</button>
         <button class="btn sm" onclick="go('battOff',{id:'${b.id}',mode:'свален'})">Свален</button>
         <button class="btn sm" onclick="go('battForm',{mid:'${m.id}',id:'${b.id}'})">Промени</button>`:''}
-      ${A?(confirmKey===k?`<button class="btn sm danger" onclick="act('delBattery',{id:'${b.id}'},{ok:'Записът е изтрит.'})">Да, изтрий записа</button>`
+      ${isMain()?(confirmKey===k?`<button class="btn sm danger" onclick="act('delBattery',{id:'${b.id}'},{ok:'Записът е изтрит.'})">Да, изтрий записа</button>`
         :`<button class="btn sm" onclick="confirmKey='${k}';render()">Изтрий</button>`):''}</div></div>`;
 }
 function battSection(m,A){
@@ -1865,7 +2002,7 @@ function retiredView(){
       <div class="main"><div class="t">${esc(m.type)} ${esc(m.model||'')}</div>
         <div class="s" style="white-space:normal">${esc(retDate(m))} · <b>${esc(retWhy(m))}</b>${retTo(m)?` → ${esc(retTo(m))}`:''}${lastOut(m)?protTxt(lastOut(m).protNo,lastOut(m).protAt):protTxt(m.retProt,m.retProtAt)}${m.from?`<br>взета от ${esc(m.from)}${protTxt(m.fromProt,m.fromProtAt)}`:''}</div></div>
       <div class="stack">${lastOut(m)?`<button class="btn sm" onclick="showT('${lastOut(m).id}')">📷 Протокол</button>`:''}
-      ${isA()?(retWhy(m)==='прехвърлена'?`<button class="btn sm pri" onclick="go('receiveBack',{id:'${m.id}'})">Приеми обратно</button>`
+      ${can('m_out')?(retWhy(m)==='прехвърлена'?`<button class="btn sm pri" onclick="go('receiveBack',{id:'${m.id}'})">Приеми обратно</button>`
         :confirmKey==='rs'+m.id?`<button class="btn sm pri" onclick="act('restoreMachine',{id:'${m.id}'},{ok:'Машината е върната в парка.'})">Да, върни</button>`
         :`<button class="btn sm" onclick="confirmKey='rs${m.id}';render()">Върни</button>`):''}</div></div>`).join('')}</div>`
       :'<div class="empty">Няма такива машини.</div>'}</section>`;
@@ -1942,7 +2079,7 @@ function sitesView(){
     <div id="serr" class="err"></div><button class="btn pri" onclick="addSite()">Добави</button></section>
   <div class="list">${ss.map(s=>{const n=db.machines.filter(m=>m.location===s.name).length;
     return `<div class="row" style="cursor:default"><div class="main"><div class="t">${esc(s.name)}</div><div class="s">${n} машини там сега</div></div>
-    ${confirmKey==='ds'+s.id?`<button class="btn sm danger" onclick="act('delSite',{id:'${s.id}'},{ok:'Обектът е махнат.'})">Да, махни</button>`:`<button class="btn sm" onclick="confirmKey='ds${s.id}';render()">Махни</button>`}</div>`}).join('')||'<div class="empty">Още няма обекти.</div>'}</div>`;
+    ${!isMain()?'':confirmKey==='ds'+s.id?`<button class="btn sm danger" onclick="act('delSite',{id:'${s.id}'},{ok:'Обектът е махнат.'})">Да, махни</button>`:`<button class="btn sm" onclick="confirmKey='ds${s.id}';render()">Махни</button>`}</div>`}).join('')||'<div class="empty">Още няма обекти.</div>'}</div>`;
 }
 function addSite(){
   const n=$('#sname').value.trim();if(!n){$('#serr').textContent='Въведи име.';return}
