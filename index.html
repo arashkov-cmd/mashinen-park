@@ -200,6 +200,7 @@ details.acts>summary{cursor:pointer;font-size:.85rem;font-weight:600;color:var(-
 .actadd{display:flex;flex-direction:column;gap:8px}.actadd textarea{min-height:70px}
 .permbox{display:flex;flex-direction:column;gap:10px;border:1px solid var(--line);border-radius:12px;padding:12px}
 .pg{display:flex;flex-direction:column}.pgt{font-weight:700;font-size:.85rem;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin-top:4px}
+.pick{position:relative;display:flex;flex-direction:column;gap:6px}.pickl{display:flex;flex-direction:column;gap:4px}.pickl:empty{display:none}
 .daysum{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-size:.92rem;line-height:1.45}
 .packcard{border-color:var(--accent)}
 .idlehint{margin:0 6px 6px;padding:8px 10px;border-radius:10px;background:color-mix(in srgb,var(--warn) 12%,transparent);display:flex;flex-direction:column;gap:8px}
@@ -1427,6 +1428,32 @@ function monthOpts(){const d=new Date();d.setDate(1);const o=[];for(let i=0;i<13
 const monthLabel=v=>{const p=String(v).split('-');return `${MONTHS[+p[1]-1]} ${p[0]}`};
 const diffOf=s=>s.startVal!=null&&s.endVal!=null?Math.round((s.endVal-s.startVal)*10)/10:null;
 const hoursOf=s=>s.endAt&&s.startAt?Math.round((s.endAt-s.startAt)/36e5*10)/10:null;
+/* Търсачка вместо дълъг падащ списък: пишеш номер, вид или име и избираш от излезлите. */
+const PK={};
+function picker(id,items,cur,ph,on){
+  PK[id]={items,on};const it=items.find(x=>x.v===cur);
+  return `<div class="pick"><input id="${id}_q" placeholder="${esc(ph)}" value="${esc(it?it.l:'')}" autocomplete="off" autocapitalize="off"
+      onfocus="this.select();pickDraw('${id}')" oninput="pickDraw('${id}')" onblur="setTimeout(()=>{const l=$('#${id}_l');if(l)l.innerHTML=''},200)">
+    <input type="hidden" id="${id}" value="${esc(it?cur:'')}"><div id="${id}_l" class="pickl"></div></div>`;
+}
+const pickMatch=(id,q)=>{q=q.trim().toLowerCase();const P=PK[id];return !q?P.items:P.items.filter(x=>x.l.toLowerCase().includes(q))};
+function pickDraw(id){
+  const l=pickMatch(id,$('#'+id+'_q').value),el=$('#'+id+'_l');if(!el)return;
+  el.innerHTML=l.slice(0,8).map(x=>`<button type="button" class="row" onmousedown="event.preventDefault()" onclick="pickSet('${id}','${esc(x.v)}')"><div class="main"><div class="t">${esc(x.l)}</div></div></button>`).join('')
+    +(l.length>8?`<div class="small muted" style="padding:4px 8px">още ${l.length-8} — пиши повече</div>`:'')+(!l.length?'<div class="small muted" style="padding:4px 8px">Няма такъв</div>':'');
+}
+function pickSet(id,v){
+  const P=PK[id],it=P.items.find(x=>x.v===v);
+  $('#'+id).value=v;$('#'+id+'_q').value=it?it.l:'';$('#'+id+'_l').innerHTML='';if(P.on)P.on(v);
+}
+/* Ако е написано, но не е избрано: точно едно съвпадение (или точен номер) се избира само. */
+function pickResolve(id){
+  const P=PK[id],q=$('#'+id+'_q');if(!P||!q)return;
+  const cur=P.items.find(x=>x.v===$('#'+id).value);if(cur&&cur.l===q.value)return;
+  const t=q.value.trim().toLowerCase();if(!t){if(P.items[0]&&id!=='ruser')pickSet(id,P.items[0].v);return}
+  const ex=P.items.find(x=>x.v.toLowerCase()===t||x.l.toLowerCase()===t),l=pickMatch(id,t);
+  if(ex)pickSet(id,ex.v);else if(l.length===1)pickSet(id,l[0].v);else $('#'+id).value='?';
+}
 function reportView(){
   if(!rep.month)rep.month=monthOpts()[0][0];
   const R={'машинист':0,'ръководител':1,'администратор':2,'главен администратор':3};
@@ -1437,11 +1464,9 @@ function reportView(){
   <section class="card"><h2>Справка за месец</h2>
     <div class="segbar ${hasVeh()?'s3':''}"><button class="${kind==='person'?'on':''}" onclick="rep.kind='person';rep.data=null;render()">По машинист</button><button class="${kind==='machine'?'on':''}" onclick="rep.kind='machine';rep.data=null;render()">По машина</button>${hasVeh()?`<button class="${kind==='trip'?'on':''}" onclick="rep.kind='trip';rep.data=null;render()">Пътна книжка</button>`:''}</div>
     ${kind==='trip'?`<label for="rveh">Автомобил<select id="rveh"><option value="">Всички автомобили</option>${db.machines.filter(isVeh).sort((a,b)=>a.num.localeCompare(b.num)).map(m=>`<option value="${esc(m.num)}" ${rep.veh===m.num?'selected':''}>${esc(m.num)} · ${esc(m.type)} ${esc(m.model||'')}</option>`).join('')}</select></label>
-      <label for="rdrv">Шофьор<select id="rdrv"><option value="*">Всички шофьори</option>${us.map(u=>`<option value="${esc(u.id)}" ${rep.drv===u.id?'selected':''}>${esc(u.name)}</option>`).join('')}</select></label>`:''}
-    ${kind==='machine'?`<label for="rmach">Машина<select id="rmach" onchange="rep.mach=this.value;rep.data=null;render()"><option value="">Всички машини</option>${db.machines.filter(m=>!isVeh(m)).sort((a,b)=>a.num.localeCompare(b.num)).map(m=>`<option value="${esc(m.num)}" ${rep.mach===m.num?'selected':''}>${esc(m.num)} · ${esc(m.type)} ${esc(m.model||'')}</option>`).join('')}</select></label>`:''}
-    ${kind==='person'?`<label for="ruser">Машинист<select id="ruser" onchange="rep.uid=this.value;rep.data=null;render()">
-      <option value="">— избери —</option><option value="*" ${rep.uid==='*'?'selected':''}>Всички машинисти</option>
-      ${us.map(u=>`<option value="${esc(u.id)}" ${u.id===rep.uid?'selected':''}>${esc(u.name)}${u.role!=='машинист'?' ('+esc(u.role)+')':''}</option>`).join('')}</select></label>`:''}
+      <label for="rdrv_q">Шофьор — пиши името</label>${picker('rdrv',[{v:'*',l:'Всички шофьори'},...us.map(u=>({v:u.id,l:u.name}))],rep.drv||'*','напр. Иван',v=>{rep.drv=v})}`:''}
+    ${kind==='machine'?`<label for="rmach_q">Машина — пиши номер или вид</label>${picker('rmach',[{v:'',l:'Всички машини'},...db.machines.filter(m=>!isVeh(m)).sort((a,b)=>a.num.localeCompare(b.num)).map(m=>({v:m.num,l:`${m.num} · ${m.type} ${m.model||''}`.trim()}))],rep.mach||'','напр. 0123 или багер',v=>{rep.mach=v;rep.data=null})}`:''}
+    ${kind==='person'?`<label for="ruser_q">Машинист — пиши името</label>${picker('ruser',[{v:'*',l:'Всички машинисти'},...us.map(u=>({v:u.id,l:u.name+(u.role!=='машинист'?' ('+roleName(u.role)+')':'')}))],rep.uid||'','напр. Петър',v=>{rep.uid=v;rep.data=null})}`:''}
     <label for="rmonth">Месец<select id="rmonth" onchange="rep.month=this.value;rep.data=null;render()">
       ${monthOpts().map(([v,l])=>`<option value="${v}" ${v===rep.month?'selected':''}>${l}</option>`).join('')}</select></label>
     <div id="reperr" class="err"></div>
@@ -1450,8 +1475,11 @@ function reportView(){
 }
 function loadReport(uid){
   if(busy)return;
+  if(!uid){['rmach','ruser','rdrv'].forEach(pickResolve);
+    const bad=['rmach','ruser','rdrv'].find(k=>$('#'+k)&&$('#'+k).value==='?');
+    if(bad){const n=pickMatch(bad,$('#'+bad+'_q').value).length;$('#reperr').textContent=n?`Има ${n} съвпадения — избери от списъка.`:'Няма такова — провери какво е написано.';$('#'+bad+'_q').focus();pickDraw(bad);return}}
   if(rep.kind==='trip'&&!uid){
-    rep.veh=$('#rveh').value;rep.drv=$('#rdrv').value;rep.month=$('#rmonth').value;setBusy(true);
+    rep.veh=$('#rveh').value;rep.drv=$('#rdrv').value||'*';rep.month=$('#rmonth').value;setBusy(true);
     call('report',{uid:rep.drv||'*',month:rep.month}).then(r=>{setBusy(false);r.kind='trip';r.veh=rep.veh;rep.data=r;render()})
       .catch(e=>{setBusy(false);if(e.message==='AUTH'){logout('Влез отново.');return}const el=$('#reperr');if(el)el.textContent=e.message;else toast(e.message)});
     return;
