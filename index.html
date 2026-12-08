@@ -998,6 +998,7 @@ function machineView(id){
       if(s.none)return `<dt>Обслужване</dt><dd><span class="muted">няма записано обслужване</span></dd>`;
       return `<dt>Обслужване</dt><dd>следващото при <b class="mono">${nf(s.next)} ${s.u}</b> · ${s.over?`<span style="color:var(--bad);font-weight:600">просрочено с ${nf(-s.left)} ${s.u}</span>`:s.due?`<span style="color:var(--warn);font-weight:600">след ${nf(s.left)} ${s.u}</span>`:`след ${nf(s.left)} ${s.u}`}</dd>`})()}
     <dt>Сега</dt><dd>${cur?`${esc(cur.user||'')}${cur.kind==='ремонт'?' (ремонт)':''}, от ${fmt(cur.startAt)}`:'Никой не е на машината'}</dd></dl>
+    ${!isVeh(m)?`<button class="btn sm" onclick="rep.kind='machine';rep.mach='${esc(m.num)}';rep.data=null;go('report')">📊 Месечна справка за машината</button>`:''}
     ${cE?`<div class="btns">${stBtn}<button class="btn sm" onclick="go('machineForm',{id:'${id}'})">Промени данните</button></div>`
       :can('doc_set')?`<div class="btns"><button class="btn sm" onclick="go('docsForm',{id:'${id}'})">Промени документите</button></div>`:''}
     ${whoLine(m)}</section>
@@ -1437,6 +1438,7 @@ function reportView(){
     <div class="segbar ${hasVeh()?'s3':''}"><button class="${kind==='person'?'on':''}" onclick="rep.kind='person';rep.data=null;render()">По машинист</button><button class="${kind==='machine'?'on':''}" onclick="rep.kind='machine';rep.data=null;render()">По машина</button>${hasVeh()?`<button class="${kind==='trip'?'on':''}" onclick="rep.kind='trip';rep.data=null;render()">Пътна книжка</button>`:''}</div>
     ${kind==='trip'?`<label for="rveh">Автомобил<select id="rveh"><option value="">Всички автомобили</option>${db.machines.filter(isVeh).sort((a,b)=>a.num.localeCompare(b.num)).map(m=>`<option value="${esc(m.num)}" ${rep.veh===m.num?'selected':''}>${esc(m.num)} · ${esc(m.type)} ${esc(m.model||'')}</option>`).join('')}</select></label>
       <label for="rdrv">Шофьор<select id="rdrv"><option value="*">Всички шофьори</option>${us.map(u=>`<option value="${esc(u.id)}" ${rep.drv===u.id?'selected':''}>${esc(u.name)}</option>`).join('')}</select></label>`:''}
+    ${kind==='machine'?`<label for="rmach">Машина<select id="rmach" onchange="rep.mach=this.value;rep.data=null;render()"><option value="">Всички машини</option>${db.machines.filter(m=>!isVeh(m)).sort((a,b)=>a.num.localeCompare(b.num)).map(m=>`<option value="${esc(m.num)}" ${rep.mach===m.num?'selected':''}>${esc(m.num)} · ${esc(m.type)} ${esc(m.model||'')}</option>`).join('')}</select></label>`:''}
     ${kind==='person'?`<label for="ruser">Машинист<select id="ruser" onchange="rep.uid=this.value;rep.data=null;render()">
       <option value="">— избери —</option><option value="*" ${rep.uid==='*'?'selected':''}>Всички машинисти</option>
       ${us.map(u=>`<option value="${esc(u.id)}" ${u.id===rep.uid?'selected':''}>${esc(u.name)}${u.role!=='машинист'?' ('+esc(u.role)+')':''}</option>`).join('')}</select></label>`:''}
@@ -1459,7 +1461,8 @@ function loadReport(uid){
   if(uid&&uid!=='*')rep.kind='person';
   if(!uid){$('#reperr').textContent='Избери машинист.';return}
   rep.uid=uid;rep.month=month;setBusy(true);
-  call('report',{uid,month}).then(r=>{setBusy(false);r.kind=mk?'machine':'person';rep.data=r;render()}).catch(e=>{
+  if(mk)rep.mach=$('#rmach')?$('#rmach').value:'';
+  call('report',{uid,month}).then(r=>{setBusy(false);r.kind=mk?'machine':'person';r.mach=mk?rep.mach:'';rep.data=r;render()}).catch(e=>{
     setBusy(false);
     if(e.message==='AUTH'){logout('Влез отново.');return}
     const el=$('#reperr');if(el)el.textContent=e.message;else toast(e.message);
@@ -1554,6 +1557,7 @@ function machineRows(){
   return {rows,span,dim};
 }
 function machineReportBody(){
+  if(rep.data.mach)return oneMachineBody();
   const {rows,span,dim}=machineRows(),d=rep.data;
   const idle=rows.filter(r=>!r.days).length,t={'мч':0,'км':0};
   rows.forEach(r=>{t[r.m.unit]=Math.round(((t[r.m.unit]||0)+r.sum)*10)/10});
@@ -1564,6 +1568,57 @@ function machineReportBody(){
     <div class="list">${rows.map(r=>`<button class="row" ${r.m.id?`onclick="go('machine',{id:'${r.m.id}'})"`:'style="cursor:default"'}><span class="num">${esc(r.m.num)}</span>
       <div class="main"><div class="t">${esc(r.m.type)} ${esc(r.m.model||'')}</div><div class="s" style="white-space:normal">работила ${r.days} от ${span} дни · ${esc(r.m.location||'—')}</div></div>
       <div class="stack">${r.days?`<b class="mono">${nf(r.sum)} ${esc(r.m.unit)}</b>`:'<span class="chip c-bad">не е работила</span>'}${r.rd?`<span class="chip c-warn">ремонт ${r.rd} д.</span>`:''}</div></button>`).join('')}</div></section>`;
+}
+/* Месечна справка за ЕДНА машина: дни, машинисти, обекти, показания по дни, повреди и ремонти през месеца. */
+function oneMachineData(){
+  const d=rep.data,num=d.mach,[y,mo]=d.month.split('-').map(Number),now=new Date(),dim=new Date(y,mo,0).getDate();
+  const span=(now.getFullYear()===y&&now.getMonth()+1===mo)?now.getDate():new Date(y,mo-1,1)>now?0:dim;
+  const m=db.machines.find(x=>x.num===num)||{num,type:'',model:'',unit:'мч'};
+  const l=d.shifts.filter(s=>s.num===num&&s.kind!=='дежурен'&&s.kind!=='незаписан'),work=l.filter(s=>s.kind!=='ремонт');
+  let sum=0;work.forEach(s=>{const x=diffOf(s);if(x!=null)sum+=x});
+  const days=new Set(work.map(s=>new Date(s.startAt).getDate()));
+  const off=[...Array(span)].map((_,i)=>i+1).filter(n=>!days.has(n));
+  const ppl={},sites={};work.forEach(s=>{ppl[s.user]=(ppl[s.user]||0)+1;if(s.site)sites[s.site]=(sites[s.site]||0)+1});
+  const from=new Date(y,mo-1,1).getTime(),to=new Date(y,mo,1).getTime(),inM=t=>t>=from&&t<to;
+  const dmg=m.id?db.damages.filter(x=>x.machineId===m.id&&(inM(x.at)||(x.closedAt&&inM(x.closedAt))||(x.at<to&&!x.closedAt))):[];
+  const reps=m.id?db.repairs.filter(x=>x.machineId===m.id&&inM(x.at)):[];
+  return {d,m,l,work,sum:Math.round(sum*10)/10,days:days.size,off,span,dim,ppl,sites,dmg,reps,rd:new Set(l.filter(s=>s.kind==='ремонт').map(s=>fmtD(s.startAt))).size};
+}
+function oneMachineBody(){
+  const x=oneMachineData(),{d,m}=x,byDay=[];
+  x.l.forEach(s=>{const k=fmtD(s.startAt),g=byDay[byDay.length-1];if(g&&g.k===k)g.l.push(s);else byDay.push({k,t:s.startAt,l:[s]})});
+  const tl=o=>Object.entries(o).sort((a,b)=>b[1]-a[1]).map(([k,n])=>`${esc(k)} (${n})`).join(', ')||'—';
+  return `<section class="card"><div class="toolbar"><h2><span class="num">${esc(m.num)}</span> ${esc(m.type)} · ${monthLabel(d.month)}</h2><button class="btn sm" onclick="oneMachineCsv()">⬇ Свали за Excel</button></div>
+    <div class="small muted">${esc(m.model||'')}${m.location?' · сега: '+esc(m.location):''}</div>
+    <dl class="kv"><dt>Работила</dt><dd><b>${x.days}</b> от ${x.span} дни${x.span<x.dim?' (до днес)':''}${x.rd?` · ремонт ${x.rd} д.`:''}</dd>
+      <dt>Общо</dt><dd><b class="mono">${nf(x.sum)} ${esc(m.unit)}</b></dd>
+      <dt>Машинисти</dt><dd>${tl(x.ppl)}</dd><dt>Обекти</dt><dd>${tl(x.sites)}</dd>
+      ${x.off.length?`<dt>Не е работила</dt><dd class="small">${x.off.join(', ')} число</dd>`:''}</dl>
+    ${m.id?`<button class="btn sm" onclick="go('machine',{id:'${m.id}'})">Отвори досието</button>`:''}</section>
+  ${x.dmg.length||x.reps.length?`<section class="card"><h3>Повреди и ремонти през месеца</h3>
+    ${x.dmg.map(z=>`<div class="ev ${z.status==='поправена'?'ok':'bad'}"><div class="h"><span class="chip ${DCLS[z.status]||'c-n'}">${esc(z.status)}</span><span>${fmtD(z.at)}</span>${z.closedAt?`<span>поправена ${fmtD(z.closedAt)}</span>`:''}</div><div>${esc(z.text)}</div></div>`).join('')}
+    ${x.reps.map(r=>`<div class="ev ok"><div class="h"><span class="chip ${r.kind==='обслужване'?'c-ok':'c-n'}">${esc(r.kind||'ремонт')}</span><span>${fmtD(r.at)}</span><span style="color:var(--ink);font-weight:600">${esc(r.service)}</span></div><div>${esc(r.text)}</div></div>`).join('')}</section>`:''}
+  <section class="card"><h3>По дни</h3>
+    ${byDay.length?byDay.map(g=>`<div class="rday"><div class="rdh">${WD[new Date(g.t).getDay()]} ${g.k}</div>
+      ${g.l.map(s=>{const df=diffOf(s),h=hoursOf(s);return `<div class="ev ${s.warn||s.kind==='ремонт'?'warn':s.endAt==null?'bad':'ok'}">
+        <div class="h"><span style="color:var(--ink);font-weight:600">${esc(s.user)}</span>${s.kind==='ремонт'?'<span class="chip c-warn">помощ при ремонт</span>':''}</div>
+        <div class="small">${fmtT(s.startAt)}–${s.endAt?fmtT(s.endAt):'…'}${h!=null?` (${nf(h)} ч)`:''}${s.site?` · 📍 ${esc(s.site)}`:''}</div>
+        <div class="mono small">${s.startVal!=null?nf(s.startVal):'—'} → ${s.endVal!=null?`${nf(s.endVal)} ${esc(m.unit)}`:s.endAt==null?'още работи':'?'}${df!=null?` · <b>+${nf(df)}</b>`:''}</div>
+        ${s.auto?'<div class="small muted">приключена автоматично</div>':''}${warnTxt(s)}</div>`}).join('')}</div>`).join('')
+      :'<div class="empty">През този месец машината не е работила.</div>'}</section>`;
+}
+function oneMachineCsv(){
+  const x=oneMachineData(),{m}=x,n=v=>v==null?'':cn(v);
+  const sh=[['Дата','Ден','Машинист','Обект','Начало','Край','Часове','Начално','Крайно','Разлика','Мярка','Бележка'],
+    ...x.l.map(s=>[fmtD(s.startAt),WD[new Date(s.startAt).getDay()],s.user,s.site,fmtT(s.startAt),s.endAt?fmtT(s.endAt):'',n(hoursOf(s)),n(s.startVal),n(s.endVal),n(diffOf(s)),m.unit,
+      [s.kind==='ремонт'?'помощ при ремонт':'',s.auto?'приключена автоматично':'',s.endAt==null?'още работи':'',s.warn?'⚠ '+s.warn.join('; '):''].filter(Boolean).join(', ')])];
+  const sum=[['Машина','Вид','Марка и модел','Месец','Дни работа','Дни в периода','Не е работила (числа)','Общо','Мярка','Машинисти','Обекти'],
+    [`="${m.num}"`,m.type,m.model||'',monthLabel(x.d.month),x.days,x.span,x.off.join(', '),cn(x.sum),m.unit,Object.keys(x.ppl).join(', '),Object.keys(x.sites).join(', ')]];
+  const rr=[['Дата','Вид','Описание','Сервиз','Състояние'],...x.dmg.map(z=>[fmtD(z.at),'повреда',z.text,z.service||'',z.status+(z.closedAt?' '+fmtD(z.closedAt):'')]),...x.reps.map(r=>[fmtD(r.at),r.kind||'ремонт',r.text,r.service,''])];
+  const sheets=[{name:'Обобщение',rows:sum},{name:'По дни',rows:sh}];if(rr.length>1)sheets.push({name:'Повреди и ремонти',rows:rr});
+  if(SINK){SINK.push(sh);return}
+  const a=document.createElement('a');a.href=URL.createObjectURL(xlsxBook(sheets));a.download=`mashina-${m.num}-${x.d.month}.xlsx`;document.body.appendChild(a);a.click();
+  setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},4000);
 }
 /* ---------- Excel (.xlsx) ----------
    Истински Excel файл, сглобен тук (без външни библиотеки): удебелен и замразен първи ред, филтри, ширини на колоните.
