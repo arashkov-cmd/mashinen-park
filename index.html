@@ -201,6 +201,7 @@ details.acts>summary{cursor:pointer;font-size:.85rem;font-weight:600;color:var(-
 .permbox{display:flex;flex-direction:column;gap:10px;border:1px solid var(--line);border-radius:12px;padding:12px}
 .pg{display:flex;flex-direction:column}.pgt{font-weight:700;font-size:.85rem;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin-top:4px}
 .pick{position:relative;display:flex;flex-direction:column;gap:6px}.pickl{display:flex;flex-direction:column;gap:4px}.pickl:empty{display:none}
+.sumlink{color:inherit;text-decoration:underline;text-decoration-color:color-mix(in srgb,var(--ink) 35%,transparent);text-underline-offset:3px}
 .daysum{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-size:.92rem;line-height:1.45}
 .packcard{border-color:var(--accent)}
 .idlehint{margin:0 6px 6px;padding:8px 10px;border-radius:10px;background:color-mix(in srgb,var(--warn) 12%,transparent);display:flex;flex-direction:column;gap:8px}
@@ -517,6 +518,7 @@ function render(){
      : v==='docs'?docsView()
      : v==='duty'?dutyView()
      : v==='forgot'?forgotView()
+     : v==='today'?todayView()
      : v==='svc'?svcView()
      : can('sh_edit')&&v==='dutyForm'?dutyForm()
      : can('m_out')&&v==='transferForm'?transferForm()
@@ -738,7 +740,7 @@ function homeView(){
     <label for="mq">Вътрешен номер
       <input id="mq" class="numin" inputmode="numeric" pattern="[0-9]*" maxlength="5" placeholder="0000" autocomplete="off" oninput="this.value=this.value.replace(/\\D/g,'');$('#mres').innerHTML=mSearch(this.value)" onkeydown="if(event.key==='Enter'){const m=byNum(this.value);if(m)go('machine',{id:m.id})}"></label>
     <div id="mres" class="list"></div>
-    ${isMain()?`<label for="pq">Рег. номер
+    ${me.role!=='машинист'?`<label for="pq">Рег. номер
       <input id="pq" class="numin" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="напр. ЕН 1234 ВК" oninput="$('#pres').innerHTML=pSearch(this.value)" onkeydown="if(event.key==='Enter'){const r=plateHits(this.value);if(r.length===1)go('machine',{id:r[0].id})}"></label>
     <div id="pres" class="list"></div>`:''}</section>
   ${veh?'':sitesSummary()}
@@ -828,10 +830,39 @@ function dutyCsv(){
 /* Сутрешна сводка — един ред най-горе. */
 function daySummary(){
   const t0=today0(),ma=db.machines.filter(m=>!isVeh(m)),ve=db.machines.filter(isVeh);
-  const work=ma.filter(m=>m.lastAt>=t0).length,trips=ve.filter(m=>m.lastAt>=t0).length,st=db.machines.filter(m=>m.status==='спряна').length;
+  const tc=v=>db.today?new Set(todayList(v).map(s=>s.machineId)).size:(v?ve:ma).filter(m=>m.lastAt>=t0).length;
+  const work=tc(false),trips=tc(true),st=db.machines.filter(m=>m.status==='спряна').length;
   const du=dutyOpen().length,d=new Date();
-  const p=[`работят <b>${work}</b> от ${ma.length} машини`,ve.length?`<b>${trips}</b> автомобила с курс`:'',du?`<b>${du}</b> дежурни`:'',st?`<b style="color:var(--bad)">${st}</b> спрени`:''].filter(Boolean).join(' · ');
+  const L=(t,on)=>`<a href="#" class="sumlink" onclick="event.preventDefault();${on}">${t}</a>`;
+  const p=[L(`работят <b>${work}</b> от ${ma.length} машини`,"go('today')"),ve.length?L(`<b>${trips}</b> автомобила с курс`,"go('today',{veh:1})"):'',du?L(`<b>${du}</b> дежурни`,"go('duty')"):'',st?L(`<b style="color:var(--bad)">${st}</b> спрени`,"go('faults',{tab:'stop'})"):''].filter(Boolean).join(' · ');
   return `<div class="daysum">📋 <b>Днес, ${WD[d.getDay()]} ${fmtD(d)}:</b> ${p}</div>`;
+}
+/* „Работят днес“ — натиска се от сводката: кой на коя машина е днес (сега работят + вече приключили). */
+function todayList(veh){return (db.today||[]).filter(s=>{const m=M(s.machineId);return m&&!!isVeh(m)===!!veh})}
+function todayRow(s){
+  const m=M(s.machineId),df=diffOf(s),h=s.endAt?hoursOf(s):Math.round((Date.now()-s.startAt)/36e5*10)/10,trip=isVeh(m);
+  return `<button class="row" onclick="go('machine',{id:'${m.id}'})"><span class="num">${esc(m.num)}</span>
+    <div class="main"><div class="t">${esc(m.type)} ${esc(m.model||'')}</div>
+      <div class="s"><b style="color:var(--ink)">${esc(s.user||'')}</b>${s.site?' · 📍 '+esc(s.site):''}${s.route?' · 🧭 '+esc(s.route):''}</div>
+      <div class="s">${trip&&s.endAt&&s.endAt-s.startAt<60000?'курс в '+fmtT(s.startAt):`${fmtT(s.startAt)}–${s.endAt?fmtT(s.endAt):'сега'} · ${nf(h)} ч`}${df!=null?` · <b class="mono">+${nf(df)} ${esc(m.unit)}</b>`:''}${s.kind==='ремонт'?' · помощ при ремонт':''}${s.auto?' · приключена автоматично':''}</div></div></button>`;
+}
+function todayView(){
+  const veh=!!view.veh,l=todayList(veh).sort((a,b)=>a.startAt-b.startAt),now=l.filter(s=>s.endAt==null),done=l.filter(s=>s.endAt!=null);
+  const ms=new Set(l.map(s=>s.machineId)).size;
+  return `<button class="back" onclick="go('home')">← Назад</button>
+  ${hasVeh()?`<div class="segbar"><button class="${!veh?'on':''}" onclick="go('today')">🚜 Машини</button><button class="${veh?'on':''}" onclick="go('today',{veh:1})">🚐 Автомобили</button></div>`:''}
+  <div class="toolbar"><h2>${veh?'Автомобили днес':'Работят днес'} · ${ms}</h2>${l.length?`<button class="btn sm" onclick="todayCsv()">⬇ Свали за Excel</button>`:''}</div>
+  ${!l.length?`<div class="empty">${veh?'Днес няма записан курс.':'Днес още никой не е започнал смяна.'}</div>`:''}
+  ${veh?(l.length?`<section class="card"><div class="list">${l.slice().reverse().map(todayRow).join('')}</div></section>`:'')
+   :`${now.length?`<section class="card"><h3>Сега работят · ${now.length}</h3><div class="list">${now.map(todayRow).join('')}</div></section>`:''}
+     ${done.length?`<section class="card"><h3>Работиха днес, вече приключиха · ${done.length}</h3><div class="list">${done.map(todayRow).join('')}</div></section>`:''}`}`;
+}
+function todayCsv(){
+  const veh=!!view.veh;
+  downloadCsv([['Номер','Вид','Марка и модел','Машинист / шофьор','Обект / маршрут','Начало','Край','Часове','Начално','Крайно','Разлика','Мярка','Бележка'],
+    ...todayList(veh).sort((a,b)=>a.startAt-b.startAt).map(s=>{const m=M(s.machineId),c=v=>v==null?'':cn(v);
+      return [`="${m.num}"`,m.type,m.model||'',s.user,[s.site,s.route].filter(Boolean).join(' · '),fmtT(s.startAt),s.endAt?fmtT(s.endAt):'',c(hoursOf(s)),c(s.startVal),c(s.endVal),c(diffOf(s)),m.unit,
+        [s.endAt==null?'още работи':'',s.kind==='ремонт'?'помощ при ремонт':'',s.auto?'приключена автоматично':''].filter(Boolean).join(', ')]})],`${veh?'avtomobili':'rabotyat'}-dnes-${iso()}.csv`);
 }
 /* Неприключени смени: машинистът е забравил „Приключвам“ (още отворена или затворена сама на сутринта). */
 const forgotList=()=>db.forgot||[];
@@ -972,7 +1003,7 @@ function mSearch(q){
   const r=db.machines.filter(m=>m.num.includes(q)).sort((a,b)=>a.num.localeCompare(b.num));
   return r.length?r.slice(0,20).map(mRow).join(''):'<div class="empty">Няма машина с такъв номер.</div>';
 }
-/* Търсене по регистрационен номер (само главният). Кирилица и латиница се приемат еднакво, без интервали и тирета.
+/* Търсене по регистрационен номер (ръководители и администратори). Кирилица и латиница се приемат еднакво, без интервали и тирета.
    Търси в полето „Рег. номер“, а и в „Марка и модел“ — там са писани регистрациите на по-старите камиони. */
 const LAT={'А':'A','В':'B','Е':'E','К':'K','М':'M','Н':'H','О':'O','Р':'P','С':'C','Т':'T','У':'Y','Х':'X'};
 const plateN=v=>String(v||'').toUpperCase().replace(/[А-Я]/g,c=>LAT[c]||c).replace(/[^A-Z0-9А-Я]/g,'');
