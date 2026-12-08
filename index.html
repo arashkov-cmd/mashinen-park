@@ -737,7 +737,10 @@ function homeView(){
   return `${daySummary()}${packCard()}${archiveCard()}${docsBanner()}${svcBar()}${staleBar()}${forgotBar()}${driveBanner()}${catBar()}${faultTiles()}${dutyBar()}<section class="card"><h2>Търси по номер</h2>
     <label for="mq">Вътрешен номер
       <input id="mq" class="numin" inputmode="numeric" pattern="[0-9]*" maxlength="5" placeholder="0000" autocomplete="off" oninput="this.value=this.value.replace(/\\D/g,'');$('#mres').innerHTML=mSearch(this.value)" onkeydown="if(event.key==='Enter'){const m=byNum(this.value);if(m)go('machine',{id:m.id})}"></label>
-    <div id="mres" class="list"></div></section>
+    <div id="mres" class="list"></div>
+    ${isMain()?`<label for="pq">Рег. номер
+      <input id="pq" class="numin" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="напр. ЕН 1234 ВК" oninput="$('#pres').innerHTML=pSearch(this.value)" onkeydown="if(event.key==='Enter'){const r=plateHits(this.value);if(r.length===1)go('machine',{id:r[0].id})}"></label>
+    <div id="pres" class="list"></div>`:''}</section>
   ${veh?'':sitesSummary()}
   <section class="card"><label for="mtype">${veh?'Вид автомобил':'Вид машина'}
     <select id="mtype" onchange="view.type=this.value;render()"><option value="">— избери, ако искаш списък —</option>${types.map(x=>`<option value="${esc(x)}" ${x===t?'selected':''}>${esc(x)} (${cm.filter(m=>m.type===x).length})</option>`).join('')}</select></label>
@@ -968,6 +971,21 @@ function mSearch(q){
   if(!q)return '';
   const r=db.machines.filter(m=>m.num.includes(q)).sort((a,b)=>a.num.localeCompare(b.num));
   return r.length?r.slice(0,20).map(mRow).join(''):'<div class="empty">Няма машина с такъв номер.</div>';
+}
+/* Търсене по регистрационен номер (само главният). Кирилица и латиница се приемат еднакво, без интервали и тирета.
+   Търси в полето „Рег. номер“, а и в „Марка и модел“ — там са писани регистрациите на по-старите камиони. */
+const LAT={'А':'A','В':'B','Е':'E','К':'K','М':'M','Н':'H','О':'O','Р':'P','С':'C','Т':'T','У':'Y','Х':'X'};
+const plateN=v=>String(v||'').toUpperCase().replace(/[А-Я]/g,c=>LAT[c]||c).replace(/[^A-Z0-9А-Я]/g,'');
+function plateHits(q){
+  const n=plateN(q);if(n.length<2)return [];
+  return db.machines.filter(m=>plateN(m.plate).includes(n)||plateN(m.model).includes(n)).sort((a,b)=>a.num.localeCompare(b.num));
+}
+function pSearch(q){
+  if(plateN(q).length<2)return '';
+  const r=plateHits(q);
+  return r.length?r.slice(0,20).map(m=>`<button class="row" onclick="go('machine',{id:'${m.id}'})"><span class="num">${esc(m.num)}</span>
+    <div class="main"><div class="t">${esc(m.plate||'')||'<span class="muted">рег. № в „Марка и модел“</span>'}</div><div class="s">${esc(m.type)} ${esc(m.model||'')}</div></div><div class="stack">${stChip(m.status)}</div></button>`).join('')
+    :'<div class="empty">Няма машина с такъв рег. номер.</div>';
 }
 function mRow(m){
   const sh=openShiftOn(m.id);
