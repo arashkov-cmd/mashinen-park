@@ -286,6 +286,7 @@ const byNum=n=>db.machines.find(m=>m.num===String(n).trim());
 const openShiftOn=mid=>db.shifts.find(s=>s.machineId===mid&&s.endAt==null);
 const MAINR='главен администратор';
 const isMain=()=>!!me&&me.role===MAINR;
+const isOwner=()=>isMain()&&!!me.owner;                              // първият главен администратор
 const isA=()=>!!me&&(me.role==='администратор'||isMain());          // администратор или главен
 const can=p=>!!me&&(isMain()||((me.perms)||[]).includes(p));      // право с отметка
 const canAny=(...ps)=>ps.some(can);
@@ -2747,7 +2748,7 @@ function peopleView(){
   <div class="toolbar"><h2>Хора · ${us.length}</h2><button class="btn sm pri" onclick="go('userForm')">+ Добави човек</button></div>
   <button class="btn" onclick="go('pins')">🖨 Листчета с ПИН-ове за раздаване</button>
   ${isMain()?`<button class="btn" onclick="audit.list=null;go('audit')">📜 Дневник на промените</button>`:''}
-  <div class="list">${us.map(u=>{const edit=isMain()||(u.role==='машинист'||u.role==='ръководител');
+  <div class="list">${us.map(u=>{const edit=(isMain()&&(u.role!==MAINR||u.id===me.id||isOwner()))||(u.role==='машинист'||u.role==='ръководител');
     return `<button class="row" ${edit?`onclick="go('userForm',{id:'${u.id}'})"`:'style="cursor:default"'}><div class="main"><div class="t">${esc(u.name)}${u.id===me.id?' (ти)':''}</div><div class="s">${esc(roleName(u.role))}${isMain()&&(u.role==='администратор'||u.role==='ръководител')?` · ${(u.perms||[]).length} от ${ALL_PERMS.length} права`:''}</div></div>${u.pin?`<span class="num">${esc(u.pin)}</span>`:''}</button>`}).join('')}</div>`;
 }
 function suggestPin(){
@@ -2760,24 +2761,26 @@ function userForm(){
   const self=u&&u.id===me.id,main=u&&u.role===MAINR;
   if(view.role===undefined)view.role=u?u.role:'машинист';
   if(!view.perms)view.perms=new Set(u&&u.perms?u.perms:defPerms(view.role));
-  const r=view.role,showP=isMain()&&!main&&(r==='администратор'||r==='ръководител');
+  const r=view.role,showP=isMain()&&(!main||(isOwner()&&!self))&&(r==='администратор'||r==='ръководител');
   return `<button class="back" onclick="go('people')">← Назад</button>
   <section class="card"><h2>${u?'Промени човек':'Нов човек'}</h2>
-    <label for="uname">Име и фамилия<input id="uname" value="${esc(u?.name)}" autocomplete="off"></label>
-    ${main?`<div class="small"><b>Главен администратор</b> — всички права, единствен може да прави администратори и да изтрива.</div>`
-    :`<label for="urole">Роля<select id="urole" ${self?'disabled':''} onchange="view.role=this.value;view.perms=new Set(defPerms(this.value));render()">
+    <label for="uname">Име и фамилия<input id="uname" value="${esc(view.nm??u?.name)}" autocomplete="off"></label>
+    ${main&&(self||!isOwner())?`<div class="small"><b>Главен администратор</b> — всички права: прави администратори, слага отметки, изтрива.</div>`
+    :`<label for="urole">Роля<select id="urole" ${self?'disabled':''} onchange="view.nm=$('#uname').value;view.pn=$('#upin').value;view.role=this.value;view.perms=new Set(defPerms(this.value));render()">
       <option value="машинист" ${r==='машинист'?'selected':''}>Машинист — въвежда смените си</option>
       <option value="ръководител" ${r==='ръководител'?'selected':''}>Ръководител — гледа всичко</option>
-      ${isMain()?`<option value="администратор" ${r==='администратор'?'selected':''}>Администратор</option>`:''}</select></label>`}
+      ${isMain()?`<option value="администратор" ${r==='администратор'?'selected':''}>Администратор</option>`:''}
+      ${isOwner()?`<option value="${MAINR}" ${r===MAINR?'selected':''}>Главен администратор — всички права като теб</option>`:''}</select></label>
+      ${r===MAINR&&isOwner()?`<div class="small muted">Ще може всичко като теб: да прави администратори, да изтрива, да архивира. Не може да пипа теб и не може да прави други главни — това можеш само ти.</div>`:''}`}
     ${showP?`<div class="permbox"><div><b>Какво може да прави</b> <span class="small muted">· изтриване може само главният</span></div>
       <div class="btns"><button class="btn sm" onclick="view.perms=new Set(ALL_PERMS);render()">Всичко</button><button class="btn sm" onclick="view.perms=new Set();render()">Нищо</button></div>
       ${PERM_GROUPS.map(([g,ps])=>`<div class="pg"><div class="pgt">${g}</div>${ps.map(([k,l])=>`<label class="chk pinrow"><input type="checkbox" ${view.perms.has(k)?'checked':''} onchange="view.perms[this.checked?'add':'delete']('${k}')"><span>${l}</span></label>`).join('')}</div>`).join('')}</div>`:''}
     <label for="upin">ПИН (4 цифри, различен за всеки)
-      <input id="upin" class="big-in" inputmode="numeric" maxlength="4" value="${esc(u?u.pin:suggestPin())}" autocomplete="off"></label>
+      <input id="upin" class="big-in" inputmode="numeric" maxlength="4" value="${esc(view.pn??(u?u.pin:suggestPin()))}" autocomplete="off"></label>
     <button class="btn sm" style="align-self:flex-start" onclick="$('#upin').value=suggestPin()">Измисли ми ПИН</button>
     <div id="uerr" class="err"></div>
     <div class="btns"><button class="btn pri" onclick="saveUser()">Запази</button>
-    ${u&&!self&&isMain()?(confirmKey==='del'?`<button class="btn danger" onclick="act('delUser',{id:'${u.id}'},{ok:'Изтрит.',then:()=>go('people')})">Да, изтрий</button>`:`<button class="btn" onclick="confirmKey='del';render()">Изтрий</button>`):''}</div></section>`;
+    ${u&&!self&&isMain()&&(u.role!==MAINR||isOwner())?(confirmKey==='del'?`<button class="btn danger" onclick="act('delUser',{id:'${u.id}'},{ok:'Изтрит.',then:()=>go('people')})">Да, изтрий</button>`:`<button class="btn" onclick="confirmKey='del';render()">Изтрий</button>`):''}</div></section>`;
 }
 function defPerms(r){return r==='администратор'?ALL_PERMS.slice():r==='ръководител'?['doc_date']:[]}
 function saveUser(){
