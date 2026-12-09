@@ -839,8 +839,8 @@ function homeView(){
   ${can('m_edit')?`<button class="btn" onclick="go('machineForm',{cat:'${veh?'автомобил':'машина'}'})">+ Добави ${veh?'автомобил':'машина'}</button>`:''}
   ${db.machines.length?`<button class="btn" onclick="machinesCsv()">⬇ Всички машини за Excel</button>`:''}
   ${(db.transfers||[]).length?`<button class="btn" onclick="transfersCsv()">⬇ Всички протоколи за Excel</button>`:''}
-  ${isMain()&&db.backup?`<div class="bkline"><span>Резервно копие: <b>${db.backup.at?fmt(db.backup.at):'още няма'}</b>${db.backup.err?`<br><span style="color:var(--bad)">Последният опит не успя: ${esc(db.backup.err)}</span>`:''}</span>
-    <button class="btn sm" onclick="act('backupNow',{},{ok:'Копието е направено — в Google Drive → Моят диск.'})">Направи копие сега</button></div>`:''}
+  ${isMain()&&db.backup?`<div class="bkline"><span>Резервно копие: <b>${db.backup.at?fmt(db.backup.at):'още няма'}</b>${bkSum(db.backup.sum)}${db.backup.err?`<br><span style="color:var(--bad)">Последният опит не успя: ${esc(db.backup.err)}</span>`:''}</span>
+    <button class="btn sm" onclick="act('backupNow',{},{ok:'Копието е направено — в Google Drive → Моят диск (на мястото на най-старото).'})">Направи копие сега</button></div>`:''}
   ${isMain()&&db.lastArchive?`<div class="small muted" style="padding:0 4px">🗄 Последен архив: ${esc(db.lastArchive)}</div>`:''}
   ${db.retired&&db.retired.length?`<button class="btn" onclick="go('retired')">Изведени от парка · ${db.retired.length}</button>`:''}
   ${!db.machines.length?`<div class="empty">Още няма машини.${can('m_edit')?' Добави първата с бутона горе.':''}</div>`:''}`;
@@ -2781,6 +2781,11 @@ function userForm(){
     <div id="uerr" class="err"></div>
     <div class="btns"><button class="btn pri" onclick="saveUser()">Запази</button>
     ${u&&!self&&isMain()&&(u.role!==MAINR||isOwner())?(confirmKey==='del'?`<button class="btn danger" onclick="act('delUser',{id:'${u.id}'},{ok:'Изтрит.',then:()=>go('people')})">Да, изтрий</button>`:`<button class="btn" onclick="confirmKey='del';render()">Изтрий</button>`):''}</div></section>`;
+}
+function bkSum(x){
+  if(!x||!(x.w+x.m+x.p))return '';
+  const mb=v=>v>=1000?(v/1000).toLocaleString('bg-BG',{maximumFractionDigits:1})+' GB':Math.max(1,v)+' MB';
+  return `<br><span class="small muted">Копия: седмични ${x.w} от 4 · месечни ${x.m} от 12${x.p?` · снимки ${x.p} от 2`:''} · около ${mb(x.mb)}${x.mbMax>x.mb?` (до ${mb(x.mbMax)} след година)`:''}</span>`;
 }
 function defPerms(r){return r==='администратор'?ALL_PERMS.slice():r==='ръководител'?['doc_date']:[]}
 function saveUser(){
